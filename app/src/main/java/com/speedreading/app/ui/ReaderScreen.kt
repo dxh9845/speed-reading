@@ -214,7 +214,11 @@ private fun RsvpPane(
         }
 
         if (tokens.size == 1) {
-            OrpWord(word = tokens.first().text, fontScale = settings.fontScale)
+            OrpWord(
+                word = tokens.first().text,
+                fontScale = settings.fontScale,
+                anchorOrp = settings.anchorOrp,
+            )
         } else if (tokens.isNotEmpty()) {
             Text(
                 text = tokens.joinToString(" ") { it.text },
@@ -242,44 +246,70 @@ private fun RsvpPane(
     }
 }
 
-/** A single word with its ORP letter tinted and pinned to the horizontal center. */
+/**
+ * A single word with its ORP letter tinted. Centered in the line by default;
+ * with [anchorOrp] the ORP letter is pinned to the crosshair instead, so the
+ * focus letter never moves between words.
+ */
 @Composable
-private fun OrpWord(word: String, fontScale: Float) {
+private fun OrpWord(word: String, fontScale: Float, anchorOrp: Boolean) {
     val pivot = Pacing.orpIndex(word).coerceAtMost(word.length - 1)
     val fontSize = (38 * fontScale).sp
+    val pivotColor = MaterialTheme.colorScheme.tertiary
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    if (anchorOrp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = word.substring(0, pivot),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = word[pivot].toString(),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = pivotColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = word.substring(pivot + 1),
+                fontSize = fontSize,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Start,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    } else {
         Text(
-            text = word.substring(0, pivot),
+            text = buildAnnotatedString {
+                append(word.substring(0, pivot))
+                withStyle(SpanStyle(color = pivotColor, fontWeight = FontWeight.Bold)) {
+                    append(word[pivot].toString())
+                }
+                append(word.substring(pivot + 1))
+            },
             fontSize = fontSize,
             fontWeight = FontWeight.Medium,
             fontFamily = FontFamily.Monospace,
-            textAlign = TextAlign.End,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = word[pivot].toString(),
-            fontSize = fontSize,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.tertiary,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Text(
-            text = word.substring(pivot + 1),
-            fontSize = fontSize,
-            fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Monospace,
-            textAlign = TextAlign.Start,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
         )
     }
 }
@@ -531,51 +561,53 @@ private fun ReaderControls(
 
             Spacer(Modifier.height(4.dp))
 
-            // Focus mode + chunk size
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
-                    FocusMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = settings.focusMode == mode,
-                            onClick = { onUpdateSettings { it.copy(focusMode = mode) } },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = FocusMode.entries.size,
-                            ),
-                        ) {
-                            Text(
-                                when (mode) {
-                                    FocusMode.RSVP -> "RSVP"
-                                    FocusMode.HIGHLIGHT -> "Highlight"
-                                    FocusMode.BIONIC -> "Bionic"
-                                },
-                                maxLines = 1,
-                            )
-                        }
+            // Focus mode
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                FocusMode.entries.forEachIndexed { index, mode ->
+                    SegmentedButton(
+                        selected = settings.focusMode == mode,
+                        onClick = { onUpdateSettings { it.copy(focusMode = mode) } },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = FocusMode.entries.size,
+                        ),
+                    ) {
+                        Text(
+                            when (mode) {
+                                FocusMode.RSVP -> "RSVP"
+                                FocusMode.HIGHLIGHT -> "Highlight"
+                                FocusMode.BIONIC -> "Bionic"
+                            },
+                            maxLines = 1,
+                        )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Chunk size
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Words at once",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f),
+                )
                 (1..ReaderSettings.MAX_CHUNK).forEach { size ->
                     FilterChip(
                         selected = settings.chunkSize == size,
                         onClick = { onUpdateSettings { it.copy(chunkSize = size) } },
                         label = { Text("$size") },
-                        modifier = Modifier.padding(start = 4.dp),
+                        modifier = Modifier.padding(start = 6.dp),
                     )
                 }
             }
-            Text(
-                "Words shown at once: ${settings.chunkSize}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                textAlign = TextAlign.End,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 4.dp),
-            )
         }
     }
 }
@@ -607,6 +639,14 @@ private fun ReaderSettingsDialog(
                     checked = settings.showGuides,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(showGuides = checked) }
+                    },
+                )
+                SettingSwitchRow(
+                    title = "Anchor focus letter",
+                    subtitle = "Pin the tinted letter to the crosshair instead of centering each word",
+                    checked = settings.anchorOrp,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(anchorOrp = checked) }
                     },
                 )
                 Spacer(Modifier.height(12.dp))

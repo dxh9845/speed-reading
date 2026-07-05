@@ -27,6 +27,8 @@ data class ReaderSettings(
     val focusMode: FocusMode = FocusMode.RSVP,
     val smartPacing: Boolean = true,
     val showGuides: Boolean = true,
+    /** Pin the ORP letter to the crosshair instead of centering the whole word. */
+    val anchorOrp: Boolean = false,
     val fontScale: Float = 1.0f,
 ) {
     companion object {
@@ -49,6 +51,7 @@ class SettingsRepository(private val context: Context) {
         val FOCUS_MODE = stringPreferencesKey("focus_mode")
         val SMART_PACING = booleanPreferencesKey("smart_pacing")
         val SHOW_GUIDES = booleanPreferencesKey("show_guides")
+        val ANCHOR_ORP = booleanPreferencesKey("anchor_orp")
         val FONT_SCALE = floatPreferencesKey("font_scale")
     }
 
@@ -64,6 +67,7 @@ class SettingsRepository(private val context: Context) {
                 ?: defaults.focusMode,
             smartPacing = prefs[Keys.SMART_PACING] ?: defaults.smartPacing,
             showGuides = prefs[Keys.SHOW_GUIDES] ?: defaults.showGuides,
+            anchorOrp = prefs[Keys.ANCHOR_ORP] ?: defaults.anchorOrp,
             fontScale = (prefs[Keys.FONT_SCALE] ?: defaults.fontScale)
                 .coerceIn(ReaderSettings.MIN_FONT_SCALE, ReaderSettings.MAX_FONT_SCALE),
         )
@@ -76,6 +80,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.FOCUS_MODE] = settings.focusMode.name
             prefs[Keys.SMART_PACING] = settings.smartPacing
             prefs[Keys.SHOW_GUIDES] = settings.showGuides
+            prefs[Keys.ANCHOR_ORP] = settings.anchorOrp
             prefs[Keys.FONT_SCALE] = settings.fontScale
         }
     }
