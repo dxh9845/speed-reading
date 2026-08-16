@@ -4,6 +4,11 @@ An Android speed-reading app. Feed it a PDF, a text file, or pasted text and it
 paces you through the content with your choice of focus mode, speed, and
 highlighting.
 
+> This repository holds two apps. Alongside SpeedRead (`app/`) is
+> **[InkCross](crossword/README.md)** (`crossword/`), a crossword app for the S Pen:
+> import a puzzle from a file, a link, or an open dataset, then write the answers onto
+> the grid with the stylus.
+
 ## Features
 
 **Three focus modes**
@@ -41,15 +46,16 @@ persist across launches via DataStore.
 Requirements: JDK 17+ and the Android SDK (Android Studio installs both).
 
 ```bash
-./gradlew assembleDebug        # APK at app/build/outputs/apk/debug/app-debug.apk
-./gradlew test                 # run the unit tests
-./gradlew installDebug         # install on a connected device
+./gradlew :app:assembleDebug   # APK at app/build/outputs/apk/debug/app-debug.apk
+./gradlew test                 # run the unit tests for both apps
+./gradlew :app:installDebug    # install on a connected device
 ```
 
-Or just open the project in Android Studio and press Run.
+Or just open the project in Android Studio and press Run. The crossword app builds the
+same way with `:crossword` in place of `:app`.
 
-CI builds a debug APK on every push — grab it from the **Actions** tab
-(`speedread-debug-apk` artifact).
+CI builds a debug APK for each app on every push — grab them from the **Actions** tab
+(`speedread-debug-apk` and `inkcross-debug-apk` artifacts).
 
 - Min SDK 26 (Android 8.0), target SDK 35
 - Kotlin 2.0, Jetpack Compose (Material 3), no other UI frameworks

@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "speed-reading"
 include(":app")
+include(":crossword")
