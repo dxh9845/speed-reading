@@ -128,6 +128,11 @@ class XdParserTest {
 
     @Test
     fun `strips markup and expands the line break escape`() {
+        // All four markup forms in the spec, since the pattern that strips them is shared.
+        assertEquals("italic", XdParser.cleanClueText("{/italic/}"))
+        assertEquals("bold", XdParser.cleanClueText("{*bold*}"))
+        assertEquals("under", XdParser.cleanClueText("{_under_}"))
+        assertEquals("struck", XdParser.cleanClueText("{-struck-}"))
         assertEquals("italic bold", XdParser.cleanClueText("{/italic/} {*bold*}"))
         assertEquals("first\nsecond", XdParser.cleanClueText("first\\second"))
     }

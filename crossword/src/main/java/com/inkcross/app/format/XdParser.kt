@@ -17,7 +17,9 @@ object XdParser {
 
     private val CLUE_LINE = Regex("""^([A-Za-z])(\d+)\.\s?(.*)$""")
     private val SECTION_HEADER = Regex("""^##\s*(.+?)\s*$""")
-    private val MARKUP = Regex("""\{([/*_-])(.*?)\1?}""", RegexOption.DOT_MATCHES_ALL)
+    // Both braces are escaped deliberately: Android's regex engine is ICU-backed and rejects
+    // a bare '}' that the JVM's engine accepts, so an unescaped one only fails on a device.
+    private val MARKUP = Regex("""\{([/*_-])(.*?)\1?\}""", RegexOption.DOT_MATCHES_ALL)
 
     fun looksLikeXd(text: String): Boolean {
         val head = text.take(4000)
