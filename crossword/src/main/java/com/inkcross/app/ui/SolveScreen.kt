@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.inkcross.app.ink.PenMode
 import com.inkcross.app.ink.RecognizerStatus
@@ -179,14 +180,6 @@ fun SolveScreen(
                 onUseLetterPad = { showLetterPad = true },
             )
 
-            ClueBar(
-                clue = current.clueAt(cursor.index, cursor.direction),
-                hovered = hoveredClue,
-                onPrevious = { viewModel.adjacentClue(forward = false) },
-                onNext = { viewModel.adjacentClue(forward = true) },
-                onToggleDirection = viewModel::toggleDirection,
-            )
-
             CrosswordGrid(
                 puzzle = current,
                 state = state,
@@ -205,6 +198,14 @@ fun SolveScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+
+            ClueBar(
+                clue = current.clueAt(cursor.index, cursor.direction),
+                hovered = hoveredClue,
+                onPrevious = { viewModel.adjacentClue(forward = false) },
+                onNext = { viewModel.adjacentClue(forward = true) },
+                onToggleDirection = viewModel::toggleDirection,
             )
 
             PenToolbar(
@@ -320,6 +321,7 @@ private fun ClueBar(
     onNext: () -> Unit,
     onToggleDirection: () -> Unit,
 ) {
+    HorizontalDivider()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -330,6 +332,11 @@ private fun ClueBar(
         IconButton(onClick = onPrevious) {
             Icon(Icons.Filled.NavigateBefore, contentDescription = "Previous clue")
         }
+        // The pen reports where it is before it touches down, so hovering an entry previews
+        // its clue here. The preview replaces the line rather than adding one: the bar sits
+        // right under the grid, and growing it would shift the squares beneath the pen.
+        val previewing = hovered != null && hovered != clue
+        val shown = hovered ?: clue
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -337,25 +344,20 @@ private fun ClueBar(
                 .padding(vertical = 8.dp),
         ) {
             Text(
-                clue?.let { "${it.number} ${it.direction.label}" } ?: "—",
+                shown?.let { "${it.number} ${it.direction.label}" } ?: "—",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (previewing) MaterialTheme.colorScheme.secondary
+                else MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                clue?.text.orEmpty(),
+                shown?.text.orEmpty(),
                 style = MaterialTheme.typography.bodyLarge,
+                color = if (previewing) MaterialTheme.colorScheme.secondary
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
-            // The pen reports where it is before it touches down, so a hovered entry can be
-            // previewed without disturbing the square being worked on.
-            if (hovered != null && hovered != clue) {
-                Text(
-                    "${hovered.number} ${hovered.direction.label}: ${hovered.text}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    maxLines = 1,
-                )
-            }
         }
         IconButton(onClick = onNext) {
             Icon(Icons.Filled.NavigateNext, contentDescription = "Next clue")
