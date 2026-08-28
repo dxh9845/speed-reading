@@ -67,6 +67,7 @@ class SolveViewModel(application: Application) : AndroidViewModel(application) {
     private var puzzleId: String? = null
     private var saveJob: Job? = null
     private var timerJob: Job? = null
+    private var hoverJob: Job? = null
 
     init {
         viewModelScope.launch { recognizer.prepare() }
@@ -94,6 +95,7 @@ class SolveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun close() {
         stopTimer()
+        hoverJob?.cancel()
         saveNow()
         puzzleId = null
         _puzzle.value = null
@@ -108,9 +110,27 @@ class SolveViewModel(application: Application) : AndroidViewModel(application) {
         _cursor.value = Navigation.onTap(puzzle, _cursor.value, index)
     }
 
+    /**
+     * Previews the clue under the hovering pen.
+     *
+     * The pen reports a position for every square it passes over, and swapping the clue on
+     * each one turns the bar into a flicker book. The preview therefore waits for the pen to
+     * settle over one entry, while clearing straight away when it leaves or comes back to
+     * the entry being solved — appearing late is fine, lingering is not.
+     */
     fun onHover(index: Int?) {
+        hoverJob?.cancel()
         val puzzle = _puzzle.value ?: return
-        _hoveredClue.value = index?.let { puzzle.clueAt(it, _cursor.value.direction) }
+        val clue = index?.let { puzzle.clueAt(it, _cursor.value.direction) }
+        if (clue == null || clue == currentClue) {
+            _hoveredClue.value = null
+            return
+        }
+        if (_hoveredClue.value == clue) return
+        hoverJob = viewModelScope.launch {
+            delay(HOVER_SETTLE_MILLIS)
+            _hoveredClue.value = clue
+        }
     }
 
     fun toggleDirection() {
@@ -385,6 +405,7 @@ class SolveViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val SAVE_DELAY_MILLIS = 800L
+        const val HOVER_SETTLE_MILLIS = 220L
     }
 }
 

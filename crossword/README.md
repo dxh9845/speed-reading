@@ -12,7 +12,7 @@ the parts of a touch event Compose smooths away.
 | --- | --- |
 | **Handwriting** | Strokes are collected as you write and grouped by the square each one was written in. Once the pen rests for a moment (0.35–1.2s, your choice) each square's strokes go to ML Kit's on-device digital ink recognizer and the letter appears. Write a whole word across several squares in one pass — each letter lands where you wrote it. |
 | **Eraser** | Flip the S Pen over, or hold its side button, and swipe across squares to clear them. Ink still waiting to be recognised is erased with the square it was written on. |
-| **Hover** | The S Pen reports its position before it touches the screen, so hovering over a square highlights it and previews that entry's clue in the clue bar, which returns to the entry you are working on when the pen moves away. |
+| **Hover** | The S Pen reports its position before it touches the screen, so hovering over a square highlights it and previews that entry's clue. The preview waits for the pen to settle over one entry — a pen sweeping across the grid would otherwise flick the bar through every clue it passed — and clears the moment the pen leaves. |
 | **Palm rejection** | With *pen writes, finger selects* on (the default), only the stylus draws. A palm, or a finger, selects squares and pans — it never leaves ink. |
 | **Pressure** | Stroke weight follows pen pressure, so the ink looks like ink. |
 | **Pen taps** | A tap with the pen selects a square; tapping the selected square switches between across and down. |
@@ -53,7 +53,9 @@ Progress, the clock, checked squares and revealed squares all persist.
 
 - The current clue sits in a bar directly under the grid, next to the writing hand rather
   than across the screen from it, with arrows to either side for the previous and next
-  entry and a tap to switch between across and down
+  entry and a tap to switch between across and down. The bar is a fixed height whatever the
+  clue's length, so the grid never re-measures and the squares stay put under the pen; a
+  clue too long to fit scrolls inside it
 - Check or reveal a square, an entry, or the whole puzzle; wrong squares are marked and the
   mark clears when you write over them
 - Optional check-as-you-go, which marks a square the moment it goes in wrong

@@ -2,12 +2,15 @@ package com.inkcross.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,13 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.inkcross.app.ink.PenMode
 import com.inkcross.app.ink.RecognizerStatus
 import com.inkcross.app.model.Clue
 import com.inkcross.app.model.Direction
 import com.inkcross.app.ui.theme.gridColors
+
+/** The clue bar never changes size, so the grid above it never re-measures. */
+private val CLUE_BAR_HEIGHT = 88.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -326,21 +331,24 @@ private fun ClueBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .heightIn(min = 64.dp),
+            // Fixed, not "at least": the grid above is sized by what is left over, so a bar
+            // that grew with the clue would re-measure the grid and slide the squares out
+            // from under the pen every time the clue changed.
+            .height(CLUE_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onPrevious) {
             Icon(Icons.Filled.NavigateBefore, contentDescription = "Previous clue")
         }
-        // The pen reports where it is before it touches down, so hovering an entry previews
-        // its clue here. The preview replaces the line rather than adding one: the bar sits
-        // right under the grid, and growing it would shift the squares beneath the pen.
         val previewing = hovered != null && hovered != clue
         val shown = hovered ?: clue
         Column(
             modifier = Modifier
                 .weight(1f)
+                .fillMaxHeight()
                 .clickable(onClick = onToggleDirection)
+                // A clue longer than the bar scrolls inside it rather than growing it.
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
         ) {
             Text(
@@ -355,8 +363,6 @@ private fun ClueBar(
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (previewing) MaterialTheme.colorScheme.secondary
                 else MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         IconButton(onClick = onNext) {
