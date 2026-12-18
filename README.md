@@ -76,3 +76,25 @@ The playback loop is a coroutine that shows a chunk, waits
 `Pacing.chunkDelayMs()` (base interval from WPM plus smart-pacing bonuses),
 and advances. Changing chunk size re-chunks the document while keeping your
 place; changing speed or mode applies immediately.
+
+---
+
+# Jam Breaker (game)
+
+The `jambreaker/` module is a separate app: a sliding-car puzzle game. Slide cars
+and trucks along their lanes to clear a path for the red car to the exit.
+
+- 120 levels in four packs (Beginner 4–9 moves, Intermediate 10–16, Advanced
+  17–23, Expert 24–38). Each level was made by a solver-backed generator, and a unit
+  test checks that every level can be solved in exactly its listed par.
+- Drag to slide, with collision limits and snapping, plus undo, restart, and a hint
+  (a BFS solver shows the next optimal move).
+- Stars for solving at or near par; best scores are saved on the device. Each level
+  unlocks when you finish the one before it.
+
+```bash
+./gradlew :jambreaker:assembleRelease   # small optimized APK, debug-signed so it can be sideloaded
+./gradlew :jambreaker:test              # model and level tests
+```
+
+CI uploads the game as the `jambreaker-apk` artifact.

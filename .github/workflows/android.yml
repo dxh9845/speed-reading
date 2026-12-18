@@ -22,7 +22,16 @@ jobs:
         run: ./gradlew test --stacktrace
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Build Jam Breaker APK
+        run: ./gradlew :jambreaker:assembleRelease --stacktrace
+
+      - name: Upload Jam Breaker APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jambreaker-apk
+          path: jambreaker/build/outputs/apk/release/jambreaker-release.apk
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

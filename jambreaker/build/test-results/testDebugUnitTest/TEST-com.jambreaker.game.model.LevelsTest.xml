@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.jambreaker.game.model.LevelsTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-18T16:08:01.383Z" hostname="vm" time="1.281">
+  <properties/>
+  <testcase name="parseAndRange" classname="com.jambreaker.game.model.LevelsTest" time="0.051"/>
+  <testcase name="everyLevelIsSolvableInExactlyItsPar" classname="com.jambreaker.game.model.LevelsTest" time="1.205"/>
+  <testcase name="applyingSolutionSolves" classname="com.jambreaker.game.model.LevelsTest" time="0.018"/>
+  <testcase name="layoutsAreUnique" classname="com.jambreaker.game.model.LevelsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
