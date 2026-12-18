@@ -1,4 +1,0 @@
-#Fri Dec 18 16:10:08 UTC 2026
-base.0=/home/user/speed-reading/jambreaker/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex
-path.0=classes.dex
-renamed.0=classes.dex

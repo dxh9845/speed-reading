@@ -8,6 +8,8 @@
 .externalNativeBuild
 .cxx
 app/build/
+jambreaker/build/
+/build/
 *.apk
 *.aab
 *.keystore
