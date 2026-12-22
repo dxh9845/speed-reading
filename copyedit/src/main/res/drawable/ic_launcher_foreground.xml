@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Lines of text, one struck out, with a caret -->
+    <path android:strokeColor="#3C4043" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M34,42 H74 M34,56 H74 M34,70 H50" />
+    <path android:strokeColor="#C62828" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M44,59 L70,52" />
+    <path android:strokeColor="#C62828" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M54,78 L60,68 L66,78" />
+</vector>

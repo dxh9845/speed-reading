@@ -4,6 +4,9 @@ An Android speed-reading app. Feed it a PDF, a text file, or pasted text and it
 paces you through the content with your choice of focus mode, speed, and
 highlighting.
 
+> This repo also holds **[Red Pen](copyedit/README.md)**, a separate app for copy editing Google Docs
+> with a stylus.
+
 ## Features
 
 **Three focus modes**
