@@ -3,6 +3,7 @@ package com.redpen.app.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,8 +17,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,12 +62,19 @@ import com.redpen.app.core.Edit
 import com.redpen.app.core.EditKind
 import com.redpen.app.core.Mark
 import com.redpen.app.core.Para
+import com.redpen.app.core.Place
 import com.redpen.app.core.Pt
 import com.redpen.app.core.SpanKind
 import com.redpen.app.core.StrokeInterpreter
 import com.redpen.app.core.TextLine
+import com.redpen.app.data.HandwritingReader
 import com.redpen.app.data.InkPoint
+import com.redpen.app.data.readAll
+import com.redpen.app.data.writtenLines
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 /** Where each visible paragraph sits, so that ink can be matched to the text beneath it. */
 private class PageLayout {
@@ -72,6 +82,16 @@ private class PageLayout {
 
     var page: LayoutCoordinates? = null
     val paras = mutableMapOf<Int, Entry>()
+
+    /** New paragraphs shown on the page, by edit. */
+    val added = mutableMapOf<Long, LayoutCoordinates>()
+
+    fun addedAt(at: Pt): Long? {
+        val page = page ?: return null
+        return added.entries.firstOrNull { (_, c) ->
+            c.isAttached && page.localBoundingBoxOf(c).contains(Offset(at.x, at.y))
+        }?.key
+    }
 
     fun lines(): List<TextLine> {
         val page = page ?: return emptyList()
@@ -104,13 +124,21 @@ fun Page(
     tab: DocTab,
     edits: List<Edit>,
     fingerDraws: Boolean,
+    writing: Boolean,
+    handwriting: HandwritingReader,
     onMark: (Mark) -> Unit,
+    onWritten: (String, Place) -> Unit,
+    onHint: (String) -> Unit,
     onTapEdit: (Edit) -> Unit,
     onErase: (List<Edit>) -> Unit,
     modifier: Modifier = Modifier,
 ) = key(tab.id) {
     val layout = remember { PageLayout() }
     val ink = remember { mutableStateListOf<InkPoint>() }
+    // Handwriting waiting to be read, in write mode.
+    val written = remember { mutableStateListOf<List<InkPoint>>() }
+    var version by remember { mutableIntStateOf(0) }
+    val currentWriting by rememberUpdatedState(writing)
     var erasing by remember { mutableStateOf(false) }
     val currentTab by rememberUpdatedState(tab)
     val currentEdits by rememberUpdatedState(edits.filter { it.tabId == tab.id && !it.conflict })
@@ -120,12 +148,46 @@ fun Page(
     val inkColor = MaterialTheme.colorScheme.primary
     val eraserColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
 
+    fun find(at: Pt, lines: List<TextLine>): Edit? {
+        val added = layout.addedAt(at)
+        return currentEdits.firstOrNull { it.id == added } ?: editAt(at, lines, currentEdits.filter { !it.addsParagraph })
+    }
+
+    LaunchedEffect(writing) { if (!writing) written.clear() }
+    LaunchedEffect(version) {
+        if (written.isEmpty() || ink.isNotEmpty()) return@LaunchedEffect
+        delay(1500)
+        val strokes = written.toList()
+        val text = { para: Int -> currentTab.paras[para].text }
+        val firstLine = writtenLines(strokes).first().flatten().map { Pt(it.x, it.y) }
+        val place = StrokeInterpreter.placeWriting(firstLine, layout.lines(), text) ?: return@LaunchedEffect
+        val before = when (place) {
+            is Place.InLine -> text(place.para).take(place.at)
+            is Place.Paragraph -> ""
+        }
+        val reading = try {
+            handwriting.readAll(strokes, layout.page?.size?.width?.toFloat() ?: 0f, before).firstOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onHint("Handwriting isn't available yet. Check your connection, then write a little more to retry.")
+            return@LaunchedEffect
+        }
+        if (reading == null) {
+            onHint("Couldn't read that. Write a little more, or rub it out with the eraser.")
+        } else {
+            written.clear()
+            onWritten(reading, place)
+        }
+    }
+
     val listener = remember {
         object : PenListener {
             override fun onPoint(point: InkPoint, first: Boolean, erasing: Boolean) {
                 if (first) ink.clear()
                 setErasing(erasing)
                 ink += point
+                if (first) version++
             }
 
             private fun setErasing(value: Boolean) {
@@ -133,18 +195,31 @@ fun Page(
             }
 
             override fun onEnd(erasing: Boolean) {
-                val stroke = ink.map { Pt(it.x, it.y) }
+                val points = ink.toList()
+                val stroke = points.map { Pt(it.x, it.y) }
                 ink.clear()
                 val lines = layout.lines()
+                version++
                 if (erasing) {
-                    currentOnErase(stroke.mapNotNull { editAt(it, lines, currentEdits) }.distinct())
+                    val rubbed = written.filter { old ->
+                        old.any { p -> stroke.any { hypot(it.x - p.x, it.y - p.y) < 24f } }
+                    }
+                    if (rubbed.isNotEmpty()) written.removeAll(rubbed)
+                    else currentOnErase(stroke.mapNotNull { find(it, lines) }.distinct())
+                    return
+                }
+                if (currentWriting) {
+                    written += points
                     return
                 }
                 val mark = StrokeInterpreter.interpret(stroke, lines) { currentTab.paras[it].text }
-                if (mark is Mark.Tap) editAt(mark.at, lines, currentEdits)?.let(currentOnTap) else currentOnMark(mark)
+                if (mark is Mark.Tap) find(mark.at, lines)?.let(currentOnTap) else currentOnMark(mark)
             }
 
-            override fun onCancel() = ink.clear()
+            override fun onCancel() {
+                ink.clear()
+                version++
+            }
         }
     }
 
@@ -155,7 +230,7 @@ fun Page(
             .penInput(fingerDraws, listener)
             .pointerInput(Unit) {
                 detectTapGestures { at ->
-                    editAt(Pt(at.x, at.y), layout.lines(), currentEdits)?.let(currentOnTap)
+                    find(Pt(at.x, at.y), layout.lines())?.let(currentOnTap)
                 }
             },
     ) {
@@ -166,10 +241,11 @@ fun Page(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             itemsIndexed(tab.paras) { index, para ->
-                Paragraph(para, currentEdits.filter { it.para == index }, layout, index)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { Paragraph(para, currentEdits.filter { it.para == index }, layout, index, writing) }
             }
         }
         Canvas(Modifier.fillMaxSize()) {
+            written.forEach { drawInk(it, inkColor, 2.5.dp.toPx()) }
             if (ink.isEmpty()) return@Canvas
             drawInk(ink, if (erasing) eraserColor else inkColor, (if (erasing) 18.dp else 2.5.dp).toPx())
         }
@@ -206,7 +282,7 @@ private fun editAt(at: Pt, lines: List<TextLine>, edits: List<Edit>): Edit? {
 }
 
 @Composable
-private fun Paragraph(para: Para, edits: List<Edit>, layout: PageLayout, index: Int) {
+private fun Paragraph(para: Para, edits: List<Edit>, layout: PageLayout, index: Int, writing: Boolean) {
     val entry = remember(index) { PageLayout.Entry() }
     DisposableEffect(index) {
         layout.paras[index] = entry
@@ -222,14 +298,16 @@ private fun Paragraph(para: Para, edits: List<Edit>, layout: PageLayout, index: 
         "HEADING_3", "SUBTITLE" -> 20.sp
         else -> 18.sp
     }
-    val heading = para.style.startsWith("HEADING") || para.style == "TITLE"
+    val heading = para.isHeading
     val text = remember(para, colors) { para.annotated(colors.onSurfaceVariant) }
-    Box(
-        Modifier
-            .widthIn(max = 720.dp)
-            .fillMaxWidth()
-            .padding(start = if (para.bullet) 48.dp else 28.dp, end = 28.dp, top = if (heading) 12.dp else 0.dp, bottom = 8.dp)
-    ) {
+    val width = Modifier
+        .widthIn(max = 720.dp)
+        .fillMaxWidth()
+        .padding(start = if (para.bullet) 48.dp else 28.dp, end = 28.dp)
+    edits.filter { it.addsAbove }.forEach { AddedParagraph(it, layout, width) }
+    // Write mode opens the paragraphs up to leave room for new ones between them.
+    val gap = if (writing) 72.dp else 8.dp
+    Box(width.padding(top = if (heading) 12.dp else 0.dp, bottom = if (edits.any { it.addsBelow }) 8.dp else gap)) {
         if (para.bullet) {
             Text("•", Modifier.offset(x = (-20).dp), fontSize = size, lineHeight = 2.em)
         }
@@ -260,10 +338,27 @@ private fun Paragraph(para: Para, edits: List<Edit>, layout: PageLayout, index: 
                         drawPath(r.getPathForRange(it.start, it.end), Color(0x55F9C80E))
                     }
                     drawContent()
-                    edits.forEach { drawEdit(it, r, font, colors.primary, measurer) }
+                    edits.filter { !it.addsParagraph }.forEach { drawEdit(it, r, font, colors.primary, measurer) }
                 },
         )
     }
+    edits.filter { it.addsBelow }.forEach { AddedParagraph(it, layout, width.padding(bottom = gap)) }
+}
+
+/** A new paragraph, shown where it will go in the document. */
+@Composable
+private fun AddedParagraph(edit: Edit, layout: PageLayout, modifier: Modifier) {
+    DisposableEffect(edit.id) { onDispose { layout.added.remove(edit.id) } }
+    Text(
+        edit.body,
+        modifier.onGloballyPositioned { layout.added[edit.id] = it },
+        style = TextStyle(
+            fontFamily = FontFamily.Serif,
+            fontSize = 18.sp,
+            lineHeight = 2.em,
+            color = MaterialTheme.colorScheme.primary,
+        ),
+    )
 }
 
 private fun DrawScope.drawEdit(e: Edit, r: TextLayoutResult, font: Float, color: Color, measurer: TextMeasurer) {

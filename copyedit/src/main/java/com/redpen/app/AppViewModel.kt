@@ -11,11 +11,14 @@ import com.redpen.app.core.EditKind
 import com.redpen.app.core.Edits
 import com.redpen.app.core.LoadedDoc
 import com.redpen.app.core.Mark
+import com.redpen.app.core.Place
 import com.redpen.app.core.WriteMode
 import com.redpen.app.core.newEdit
+import com.redpen.app.core.newParagraph
 import com.redpen.app.data.DocStore
 import com.redpen.app.data.DocsApi
 import com.redpen.app.data.GoogleAuth
+import com.redpen.app.data.HandwritingReader
 import com.redpen.app.data.MlKitHandwriting
 import com.redpen.app.data.SavedDoc
 import com.redpen.app.data.UncertainWriteException
@@ -32,7 +35,15 @@ import kotlinx.coroutines.launch
 
 /** What the entry dialog is asking for. */
 sealed interface Entry {
-    data class Insert(val para: Int, val at: Int) : Entry
+    data class Insert(
+        val para: Int,
+        val at: Int,
+        /** Handwriting from the page, already converted. */
+        val text: String = "",
+        val newParagraph: Boolean = false,
+        /** Whether a new paragraph goes before [para] rather than after it. */
+        val before: Boolean = false,
+    ) : Entry
     data class Change(val para: Int, val start: Int, val end: Int) : Entry
     data class Existing(val edit: Edit) : Entry
 }
@@ -63,7 +74,8 @@ data class UiState(
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val auth = GoogleAuth(app)
-    val handwriting = MlKitHandwriting()
+    private val mlKit = MlKitHandwriting()
+    var handwriting: HandwritingReader = mlKit
     private val api = DocsApi(auth)
     private val store = DocStore(File(app.filesDir, "docs"))
     private var task: Job? = null
@@ -125,22 +137,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Handwriting on the page has been converted and needs checking. */
+    fun onWritten(text: String, place: Place) {
+        val entry = when (place) {
+            is Place.InLine -> Entry.Insert(place.para, place.at, text)
+            is Place.Paragraph -> Entry.Insert(place.para, edge(place), text, newParagraph = true, before = place.before)
+        }
+        _state.update { it.copy(entry = entry) }
+    }
+
+    /** Where the text goes if the user decides against a new paragraph. */
+    private fun edge(place: Place.Paragraph): Int =
+        if (place.before) 0 else _state.value.open?.current?.paras?.get(place.para)?.text?.length ?: 0
+
     fun editExisting(edit: Edit) = _state.update { it.copy(entry = Entry.Existing(edit)) }
 
     /** Saves what was entered in the dialog. */
-    fun submit(kind: EditKind, text: String) {
+    fun submit(kind: EditKind, text: String, newParagraph: Boolean = false) {
         val open = _state.value.open ?: return
         val entry = _state.value.entry ?: return
         _state.update { it.copy(entry = null) }
         when (entry) {
-            is Entry.Insert -> add(open.current.newEdit(nextId(open), kind, entry.para, entry.at, entry.at, text))
+            is Entry.Insert -> add(
+                if (newParagraph) open.current.newParagraph(nextId(open), entry.para, entry.before, text)
+                else open.current.newEdit(nextId(open), kind, entry.para, entry.at, entry.at, text)
+            )
             is Entry.Change -> {
                 val paraText = open.current.paras[entry.para].text
                 val range = if (kind == EditKind.DELETE) Edits.expandDeletion(paraText, entry.start, entry.end)
                 else entry.start until entry.end
                 add(open.current.newEdit(nextId(open), kind, entry.para, range.first, range.last + 1, text))
             }
-            is Entry.Existing -> change { edits -> edits.map { if (it.id == entry.edit.id) it.copy(text = text) else it } }
+            is Entry.Existing -> change { edits -> edits.map { if (it.id == entry.edit.id) it.withBody(text) else it } }
         }
     }
 
@@ -275,5 +303,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    override fun onCleared() = handwriting.close()
+    override fun onCleared() = mlKit.close()
 }

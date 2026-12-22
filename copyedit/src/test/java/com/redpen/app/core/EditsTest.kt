@@ -1,5 +1,7 @@
 package com.redpen.app.core
 
+import com.redpen.app.data.InkPoint
+import com.redpen.app.data.writtenLines
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,7 +27,7 @@ class EditsTest {
             if (s.startsWith("{\"insertComment")) continue
             insert.find(s)?.let {
                 val at = it.groupValues[1].toInt()
-                val new = it.groupValues[2]
+                val new = it.groupValues[2].replace("\\n", "\n")
                 text.insert(at, new)
                 deleted.addAll(at, List(new.length) { false })
             }
@@ -140,5 +142,29 @@ class EditsTest {
         assertEquals("HEADING_1", heading.style)
         assertEquals(listOf(Span(0, 3, SpanKind.BOLD), Span(4, 8, SpanKind.SUGGESTED_INSERT)), heading.spans)
         assertEquals("Cell" to 13, cell.text to cell.docStart)
+    }
+
+    @Test fun `new paragraphs land between the others and stack in order`() {
+        val t = tab("One", "Two")
+        var edits = emptyList<Edit>()
+        for ((i, e) in listOf(0 to "A", 0 to "B", 1 to "End").withIndex()) {
+            edits = (Edits.add(edits, t.newParagraph(i + 1L, e.first, false, e.second)) as Edits.AddResult.Added).edits
+        }
+        edits = (Edits.add(edits, t.newParagraph(9, 0, true, "Top")) as Edits.AddResult.Added).edits
+        assertEquals("Top\nOne\nA\nB\nTwo\nEnd", apply(t, edits).replace("\\n", "\n"))
+        assertEquals("Top\nOne\nA\nB\nTwo\nEnd", apply(t, edits, suggest = true).replace("\\n", "\n"))
+    }
+
+    @Test fun `a paragraph under a heading takes the body style`() {
+        val t = DocTab(null, "T", listOf(Para("Head", 1, "HEADING_1"), Para("Body", 6)))
+        val e = t.newParagraph(1, 0, false, "New")
+        assertEquals(listOf(1, 0, "New\n"), listOf(e.para, e.start, e.text))
+        assertEquals("Newer\n", e.withBody("Newer").text)
+    }
+
+    @Test fun `written lines are split but commas and late dots are not`() {
+        fun s(x: Float, y: Float, w: Float = 40f, h: Float = 20f) = listOf(InkPoint(x, y, 0), InkPoint(x + w, y + h, 1))
+        val lines = writtenLines(listOf(s(0f, 0f), s(50f, 0f), s(92f, 22f, 3f, 6f), s(0f, 50f), s(60f, 2f, 2f, 2f)))
+        assertEquals(listOf(4, 1), lines.map { it.size })
     }
 }

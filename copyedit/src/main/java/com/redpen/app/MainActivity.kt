@@ -89,7 +89,7 @@ fun App(vm: AppViewModel) {
     } else {
         BackHandler(onBack = vm::close)
         EditorScreen(
-            open, state.hint, vm::hintShown, vm::onMark, vm::editExisting, vm::remove,
+            open, state.hint, vm.handwriting, vm::hintShown, vm::hint, vm::onMark, vm::onWritten, vm::editExisting, vm::remove,
             vm::undo, vm::setMode, vm::selectTab, vm::send, vm::close,
         )
         state.entry?.let { entry ->

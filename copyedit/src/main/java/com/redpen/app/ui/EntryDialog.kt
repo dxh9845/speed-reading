@@ -59,6 +59,7 @@ import com.redpen.app.core.EditKind
 import com.redpen.app.core.Edits
 import com.redpen.app.data.HandwritingReader
 import com.redpen.app.data.InkPoint
+import com.redpen.app.data.readAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -69,7 +70,7 @@ fun EntryDialog(
     entry: Entry,
     tab: DocTab,
     handwriting: HandwritingReader,
-    onSubmit: (EditKind, String) -> Unit,
+    onSubmit: (EditKind, String, Boolean) -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -89,7 +90,7 @@ private fun EntryContent(
     entry: Entry,
     tab: DocTab,
     handwriting: HandwritingReader,
-    onSubmit: (EditKind, String) -> Unit,
+    onSubmit: (EditKind, String, Boolean) -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -105,17 +106,23 @@ private fun EntryContent(
     var kind by remember(entry) {
         mutableStateOf(existing?.kind ?: if (entry is Entry.Insert) EditKind.INSERT else EditKind.REPLACE)
     }
-    var text by remember(entry) { mutableStateOf(existing?.text.orEmpty()) }
+    var text by remember(entry) { mutableStateOf(existing?.body ?: (entry as? Entry.Insert)?.text.orEmpty()) }
     var separate by remember(entry) { mutableStateOf(existing == null && Edits.atWordBoundary(paraText, start)) }
-    val spaced = kind == EditKind.INSERT && separate
+    var newParagraph by remember(entry) { mutableStateOf((entry as? Entry.Insert)?.newParagraph == true) }
+    val ownParagraph = newParagraph || existing?.addsParagraph == true
+    val spaced = kind == EditKind.INSERT && separate && !ownParagraph
     val final = when {
         spaced -> Edits.spaced(paraText, start, text)
-        kind == EditKind.COMMENT -> text.trim()
+        kind == EditKind.COMMENT || ownParagraph -> text.trim()
         else -> text
     }
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp)) {
-        Preview(paraText, start, end, kind, final)
+        if (ownParagraph) {
+            Text("New paragraph", style = MaterialTheme.typography.titleMedium)
+        } else {
+            Preview(paraText, start, end, kind, final)
+        }
 
         if (kind == EditKind.DELETE) {
             Row(Modifier.fillMaxWidth(), Arrangement.End) {
@@ -147,7 +154,10 @@ private fun EntryContent(
 
         if (kind != EditKind.COMMENT) {
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                if (kind == EditKind.INSERT) {
+                if (entry is Entry.Insert) {
+                    FilterChip(newParagraph, { newParagraph = !newParagraph }, { Text("New paragraph") })
+                }
+                if (kind == EditKind.INSERT && !ownParagraph) {
                     FilterChip(separate, { separate = !separate }, { Text("Separate word") })
                 }
                 // Small marks are the hardest handwriting to read reliably.
@@ -158,12 +168,12 @@ private fun EntryContent(
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (entry is Entry.Change) TextButton({ onSubmit(EditKind.DELETE, "") }) { Text("Delete words") }
+            if (entry is Entry.Change) TextButton({ onSubmit(EditKind.DELETE, "", false) }) { Text("Delete words") }
             if (existing != null) TextButton(onRemove) { Text("Remove mark") }
             Spacer(Modifier.weight(1f))
             TextButton(onDismiss) { Text("Cancel") }
             Button(
-                { onSubmit(kind, final) },
+                { onSubmit(kind, final, newParagraph) },
                 enabled = final.isNotEmpty() && (kind != EditKind.COMMENT || final.length <= MAX_COMMENT),
             ) {
                 Text(when { existing != null -> "Update"; kind == EditKind.COMMENT -> "Add comment"; kind == EditKind.REPLACE -> "Replace"; else -> "Insert" })
@@ -257,8 +267,7 @@ private fun WritingPad(reader: HandwritingReader, before: String, text: String, 
         delay(500)
         status = "Reading… (the first time downloads a language model)"
         try {
-            val read = reader.read(strokes.toList(), size.width.toFloat(), size.height.toFloat(), before + base)
-                .filter { it.isNotBlank() }
+            val read = reader.readAll(strokes.toList(), size.width.toFloat(), before + base)
             candidates = read.take(5)
             status = if (read.isEmpty()) "Couldn't read that. Try again or type below." else null
             read.firstOrNull()?.let { onText(join(it)) }

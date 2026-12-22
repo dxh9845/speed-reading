@@ -36,6 +36,13 @@ object Edits {
             )
             return AddResult.Added(edits - clashes.toSet() + merged)
         }
+        // Paragraphs added one after another in the same place follow each other.
+        val first = clashes.singleOrNull()
+        if (first != null && (new.addsBelow || (new.addsAbove && first.addsAbove))) {
+            if (first.kind == EditKind.INSERT) {
+                return AddResult.Added(edits.map { if (it.id == first.id) it.copy(text = it.text + new.text) else it })
+            }
+        }
         return AddResult.Rejected("There's already an edit there. Tap it to change or remove it.")
     }
 

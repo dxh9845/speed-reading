@@ -30,6 +30,12 @@ sealed interface Mark {
     data class Unknown(val hint: String) : Mark
 }
 
+/** Where handwriting on the page goes. */
+sealed interface Place {
+    data class InLine(val para: Int, val at: Int) : Place
+    data class Paragraph(val para: Int, val before: Boolean) : Place
+}
+
 /**
  * Reads a single pen stroke as a proofreading mark: a line or scribble through text deletes it, a
  * caret inserts, and a loop selects.
@@ -76,6 +82,20 @@ object StrokeInterpreter {
             return Mark.Delete(line.para, range.first, range.last + 1)
         }
         return Mark.Unknown("Mark not recognised. Strike through, draw a caret, or circle.")
+    }
+
+    /** Works out where text handwritten on the page belongs: in the line it touches, or between paragraphs. */
+    fun placeWriting(stroke: List<Pt>, lines: List<TextLine>, paraText: (Int) -> String): Place? {
+        if (stroke.isEmpty() || lines.isEmpty()) return null
+        val x = stroke.minOf { it.x }
+        val y = (stroke.minOf { it.y } + stroke.maxOf { it.y }) / 2
+        val line = nearest(lines, y)
+        if (distanceTo(line, y) <= 0.6f * line.em) {
+            return Place.InLine(line.para, caretOffset(line, x, paraText(line.para)))
+        }
+        val above = lines.filter { it.bottom < y }.maxByOrNull { it.bottom }
+        return if (above != null) Place.Paragraph(above.para, before = false)
+        else Place.Paragraph(line.para, before = true)
     }
 
     /** The tip of the caret and whether it points up, or null if the stroke is not a caret. */

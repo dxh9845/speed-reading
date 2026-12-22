@@ -86,4 +86,20 @@ class StrokeInterpreterTest {
         val mark = StrokeInterpreter.interpret(listOf(Pt(9f, 10f), Pt(19f, 10f)), listOf(line)) { text }
         assertEquals(Mark.Delete(0, 1, 3), mark)
     }
+
+    private fun place(x: Float, y: Float) =
+        StrokeInterpreter.placeWriting(listOf(Pt(x, y - 8), Pt(x + 60, y + 8)), spread) { texts[it] }
+
+    /** The same two paragraphs with room between them. */
+    private val spread = texts.mapIndexed { i, t ->
+        TextLine(i, 0, 100f + i * 120f, 120f + i * 120f, FloatArray(t.length + 1) { it * 10f })
+    }
+
+    @Test fun `writing on a line goes into it and writing in a gap is a paragraph`() {
+        assertEquals(Place.InLine(0, 9), place(91f, 95f))
+        assertEquals(Place.InLine(0, 26), place(300f, 110f))
+        assertEquals(Place.Paragraph(0, before = false), place(20f, 170f))
+        assertEquals(Place.Paragraph(1, before = false), place(20f, 400f))
+        assertEquals(Place.Paragraph(0, before = true), place(20f, 40f))
+    }
 }

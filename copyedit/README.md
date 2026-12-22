@@ -17,6 +17,15 @@ Marks snap to whole words when they mostly cover one. Fingers scroll; the hand b
 a passive stylus draw instead. Handwriting is converted to text on the device. The language model for
 it downloads the first time you write, so do that once while online.
 
+## Writing new text
+
+Press the pencil button and write straight onto the page. When you pause, the writing is converted and
+shown for you to check. Writing on a line inserts words at that point; writing in the space between
+paragraphs, or below the text, adds a new paragraph. Several written lines are joined into one
+paragraph; use the ¶ button to break them up. Press the pencil again to go back to marking.
+
+## Sending
+
 Nothing reaches Google until you press **Send** in the review list. There you also choose between
 **Suggest** (the default) and **Edit directly**, which is remembered for each document. Unsent edits
 are saved on the device, and a document you have opened before can be marked up offline.

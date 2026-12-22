@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import com.redpen.app.core.Edit
 import com.redpen.app.core.EditKind
+import com.redpen.app.data.HandwritingReader
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -176,5 +178,38 @@ class PenFlowTest {
         strike(w)
         pen(listOf(Offset(w.left + 20, w.middle), Offset(w.left + 21, w.middle)))
         assertTrue(vm.state.value.entry is Entry.Existing)
+    }
+
+    @Test fun `writing on the page adds words and paragraphs`() {
+        vm.handwriting = HandwritingReader { _, _, _, _ -> listOf("gently") }
+        rule.runOnUiThread { vm.close() }
+        openPractice()
+        rule.onNodeWithContentDescription("Write on the page").performClick()
+        rule.waitForIdle()
+
+        val gap = Words(2, "Marta")
+        val below = Words(2, "count.").baseline + 90
+        pen(listOf(Offset(gap.left, below), Offset(gap.left + 60, below + 24)))
+        pen(listOf(Offset(gap.left + 70, below), Offset(gap.left + 120, below + 24)))
+        shot("writing")
+        rule.waitUntil(5000) { rule.mainClock.advanceTimeBy(500); vm.state.value.entry != null }
+        rule.waitForIdle()
+        press("Insert")
+        assertEquals("\ngently", edits.single().text)
+        assertEquals(2, edits.single().para)
+
+        val w = Words(3, "reached")
+        pen(listOf(Offset(w.right + 2, w.middle - 30), Offset(w.right + 60, w.middle - 20)))
+        rule.waitUntil(5000) { rule.mainClock.advanceTimeBy(500); vm.state.value.entry != null }
+        rule.waitForIdle()
+        press("Insert")
+        assertEquals(" gently" to w.end, edits.last().let { it.text to it.start })
+        shot("written")
+
+        rule.onNodeWithContentDescription("Back to marking").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("gently").performClick()
+        rule.waitForIdle()
+        assertTrue((vm.state.value.entry as Entry.Existing).edit.addsBelow)
     }
 }

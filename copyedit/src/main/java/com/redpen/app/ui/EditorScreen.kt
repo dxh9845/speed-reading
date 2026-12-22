@@ -12,12 +12,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -41,21 +44,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.redpen.app.OpenDoc
 import com.redpen.app.core.Edit
 import com.redpen.app.core.EditKind
 import com.redpen.app.core.Mark
+import com.redpen.app.core.Place
 import com.redpen.app.core.WriteMode
+import com.redpen.app.data.HandwritingReader
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
     open: OpenDoc,
     hint: String?,
+    handwriting: HandwritingReader,
     onHintShown: () -> Unit,
+    onHint: (String) -> Unit,
     onMark: (Mark) -> Unit,
+    onWritten: (String, Place) -> Unit,
     onTapEdit: (Edit) -> Unit,
     onRemove: (List<Edit>) -> Unit,
     onUndo: () -> Unit,
@@ -66,6 +75,7 @@ fun EditorScreen(
 ) {
     val snackbar = remember { SnackbarHostState() }
     var reviewing by remember { mutableStateOf(false) }
+    var writing by rememberSaveable { mutableStateOf(false) }
     var fingerDraws by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(hint) {
         if (hint != null) {
@@ -87,6 +97,17 @@ fun EditorScreen(
                     IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
+                    FilledIconToggleButton(
+                        writing,
+                        { writing = it },
+                        colors = IconButtonDefaults.filledIconToggleButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Edit, if (writing) "Back to marking" else "Write on the page")
+                    }
                     IconToggleButton(fingerDraws, { fingerDraws = it }) {
                         Icon(Icons.Default.TouchApp, if (fingerDraws) "Stop drawing with finger" else "Draw with finger")
                     }
@@ -109,7 +130,10 @@ fun EditorScreen(
                     }
                 }
             }
-            Page(open.current, open.edits, fingerDraws, onMark, onTapEdit, onRemove)
+            Page(
+                open.current, open.edits, fingerDraws, writing, handwriting,
+                onMark, onWritten, onHint, onTapEdit, onRemove,
+            )
         }
     }
 
