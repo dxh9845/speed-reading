@@ -41,6 +41,7 @@ import com.redpen.app.data.SavedDoc
 @Composable
 fun HomeScreen(
     recents: List<SavedDoc>,
+    onBrowse: () -> Unit,
     onOpenLink: (String) -> Unit,
     onOpen: (String) -> Unit,
     onForget: (String) -> Unit,
@@ -58,21 +59,22 @@ fun HomeScreen(
             ) {
                 item { Text("Red Pen", style = MaterialTheme.typography.headlineLarge) }
                 item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onBrowse) { Text("Choose from Google Drive") }
+                        TextButton(onPractice) { Text("Try the practice page") }
+                    }
+                }
+                item {
                     OutlinedTextField(
                         link,
                         { link = it },
                         Modifier.fillMaxWidth(),
-                        label = { Text("Google Docs link") },
+                        label = { Text("Or paste a Google Docs link") },
+                        trailingIcon = { TextButton({ onOpenLink(link) }, enabled = link.isNotBlank()) { Text("Open") } },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { onOpenLink(link) }),
                     )
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button({ onOpenLink(link) }, enabled = link.isNotBlank()) { Text("Open") }
-                        TextButton(onPractice) { Text("Try the practice page") }
-                    }
                 }
                 if (recents.isNotEmpty()) item {
                     Text("Recent", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)

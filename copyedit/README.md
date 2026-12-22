@@ -39,10 +39,12 @@ You can try the pen on the built-in practice page without this. To open real doc
 to know about your copy of the app. This is free and is done once:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the
-   **Google Docs API**.
+   **Google Docs API** and the **Google Drive API** (the second is for the file picker).
 2. Set up the OAuth consent screen (Google Auth Platform) as **External**, leave it in **Testing**, and
-   add your own Google account as a test user. Add the scope
-   `https://www.googleapis.com/auth/documents`.
+   add your own Google account as a test user. Add the scopes
+   `https://www.googleapis.com/auth/documents` and
+   `https://www.googleapis.com/auth/drive.metadata.readonly`. The second lets the picker list file
+   names; it cannot open or change files, and is only asked for when you first use the picker.
 3. Create an OAuth client of type **Android** with package name `com.redpen.app` and the SHA-1 of the
    key that signs your build:
 
@@ -53,8 +55,8 @@ to know about your copy of the app. This is free and is done once:
 There is no key or client ID to put in the code. If sign-in fails because the build isn't recognised,
 the app shows the package name and SHA-1 to register.
 
-Then build and install with `./gradlew :copyedit:installDebug`, and paste a document's link or share
-the link to Red Pen from another app.
+Then build and install with `./gradlew :copyedit:installDebug`, and choose a document from Google
+Drive, paste its link, or share the link to Red Pen from another app.
 
 **Using APKs from GitHub Actions:** each run signs with a throwaway key, which Google will refuse. Add
 a repository secret named `DEBUG_KEYSTORE_BASE64` holding `base64 -w0 ~/.android/debug.keystore` to

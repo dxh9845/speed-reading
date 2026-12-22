@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.redpen.app.ui.EditorScreen
 import com.redpen.app.ui.EntryDialog
 import com.redpen.app.ui.HomeScreen
+import com.redpen.app.ui.PickerScreen
 import com.redpen.app.ui.RedPenTheme
 
 class MainActivity : ComponentActivity() {
@@ -84,8 +85,12 @@ fun App(vm: AppViewModel) {
     }
 
     val open = state.open
-    if (open == null) {
-        HomeScreen(state.recents, vm::openLink, vm::open, vm::forget, vm::openPractice)
+    val picker = state.picker
+    if (open == null && picker != null) {
+        BackHandler(onBack = vm::closePicker)
+        PickerScreen(picker, { vm.find(it) }, vm::findMore, vm::open, vm::closePicker)
+    } else if (open == null) {
+        HomeScreen(state.recents, vm::showPicker, vm::openLink, vm::open, vm::forget, vm::openPractice)
     } else {
         BackHandler(onBack = vm::close)
         EditorScreen(

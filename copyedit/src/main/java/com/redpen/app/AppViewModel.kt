@@ -15,9 +15,13 @@ import com.redpen.app.core.Place
 import com.redpen.app.core.WriteMode
 import com.redpen.app.core.newEdit
 import com.redpen.app.core.newParagraph
+import com.redpen.app.data.DocFinder
 import com.redpen.app.data.DocStore
 import com.redpen.app.data.DocsApi
+import com.redpen.app.data.DriveApi
+import com.redpen.app.data.DriveDoc
 import com.redpen.app.data.GoogleAuth
+import com.redpen.app.data.GoogleHttp
 import com.redpen.app.data.HandwritingReader
 import com.redpen.app.data.MlKitHandwriting
 import com.redpen.app.data.SavedDoc
@@ -27,6 +31,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,9 +66,19 @@ data class OpenDoc(
     val current: DocTab get() = doc.tabs[tab]
 }
 
+/** The list of documents in Google Drive. */
+data class Picker(
+    val query: String = "",
+    val docs: List<DriveDoc> = emptyList(),
+    val next: String? = null,
+    val loading: Boolean = true,
+    val error: String? = null,
+)
+
 data class UiState(
     val recents: List<SavedDoc> = emptyList(),
     val open: OpenDoc? = null,
+    val picker: Picker? = null,
     val entry: Entry? = null,
     /** A blocking task in progress, described for the user. */
     val busy: String? = null,
@@ -76,7 +91,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val auth = GoogleAuth(app)
     private val mlKit = MlKitHandwriting()
     var handwriting: HandwritingReader = mlKit
-    private val api = DocsApi(auth)
+    private val http = GoogleHttp(auth)
+    private val api = DocsApi(http)
+    var finder: DocFinder = DriveApi(http)
+    private var search: Job? = null
     private val store = DocStore(File(app.filesDir, "docs"))
     private var task: Job? = null
 
@@ -106,10 +124,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         show(OpenDoc(doc, edits, saved?.mode ?: WriteMode.SUGGEST, offline = fresh == null))
     }
 
+    fun showPicker() = find("", wait = 0)
+
+    fun closePicker() {
+        search?.cancel()
+        _state.update { it.copy(picker = null) }
+    }
+
+    /** Searches Drive once typing pauses. The previous results stay up until new ones arrive. */
+    fun find(query: String, wait: Long = 350) {
+        search?.cancel()
+        _state.update { it.copy(picker = (it.picker ?: Picker()).copy(query = query, loading = true, error = null)) }
+        search = viewModelScope.launch {
+            delay(wait)
+            loadDocs(query, null)
+        }
+    }
+
+    fun findMore() {
+        val picker = _state.value.picker ?: return
+        if (picker.loading || picker.next == null || picker.error != null) return
+        updatePicker { it.copy(loading = true) }
+        search = viewModelScope.launch { loadDocs(picker.query, picker.next) }
+    }
+
+    private suspend fun loadDocs(query: String, page: String?) {
+        try {
+            val found = finder.find(query, page)
+            updatePicker {
+                val docs = if (page == null) found.docs else (it.docs + found.docs).distinctBy(DriveDoc::id)
+                it.copy(docs = docs, next = found.next, loading = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val message = when (e) {
+                is UserFacingException -> e.message
+                is IOException -> "Couldn't reach Google Drive. Check your connection and try again."
+                else -> "Something went wrong: ${e.message ?: e.javaClass.simpleName}"
+            }
+            updatePicker { it.copy(loading = false, error = message) }
+        }
+    }
+
+    private fun updatePicker(transform: (Picker) -> Picker) =
+        _state.update { s -> s.copy(picker = s.picker?.let(transform)) }
+
     fun openPractice() = show(OpenDoc(Practice.doc))
 
     private fun show(open: OpenDoc) {
-        _state.update { it.copy(open = open, entry = null) }
+        search?.cancel()
+        _state.update { it.copy(open = open, entry = null, picker = null) }
         persist()
     }
 

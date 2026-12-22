@@ -19,12 +19,17 @@ import kotlinx.coroutines.tasks.await
 /** Thrown for failures whose message can be shown to the user as it is. */
 class UserFacingException(message: String, val status: Int? = null) : Exception(message)
 
-/** Gets short-lived access tokens for the Docs API from Google Play services. */
+/** What the app asks Google for. Each is requested only when it is first needed. */
+enum class Access(val scope: String) {
+    DOCUMENTS("https://www.googleapis.com/auth/documents"),
+
+    /** Lists files by name. It cannot open or change them. */
+    FILE_NAMES("https://www.googleapis.com/auth/drive.metadata.readonly"),
+}
+
+/** Gets short-lived access tokens for Google APIs from Google Play services. */
 class GoogleAuth(private val context: Context) {
     private val client = Identity.getAuthorizationClient(context)
-    private val request = AuthorizationRequest.builder()
-        .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/documents")))
-        .build()
 
     private val _consent = MutableStateFlow<PendingIntent?>(null)
 
@@ -32,7 +37,8 @@ class GoogleAuth(private val context: Context) {
     val consent: StateFlow<PendingIntent?> = _consent
     private var waiting: CompletableDeferred<Intent?>? = null
 
-    suspend fun token(): String = try {
+    suspend fun token(access: Access): String = try {
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(access.scope))).build()
         var result = client.authorize(request).await()
         if (result.hasResolution()) {
             val answer = CompletableDeferred<Intent?>().also { waiting = it }
