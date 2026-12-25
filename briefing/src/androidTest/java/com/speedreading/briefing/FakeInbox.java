@@ -36,7 +36,7 @@ public class FakeInbox extends Activity {
             public Object getItem(int i) { return i; }
             public long getItemId(int i) { return i; }
             public View getView(int i, View old, ViewGroup parent) {
-                String[] texts = i < TOP.length ? TOP[i] : new String[] {"Person " + i, "Message " + i, "Tue"};
+                String[] texts = i == 25 ? new String[] {"Zed", "Far down the list", "Sun", "1"} : i < TOP.length ? TOP[i] : new String[] {"Person " + i, "Message " + i, "Tue"};
                 LinearLayout row = new LinearLayout(FakeInbox.this);
                 row.setPadding(40, 50, 40, 50);
                 for (String s : texts) {

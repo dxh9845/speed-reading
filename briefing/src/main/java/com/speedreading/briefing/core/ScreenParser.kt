@@ -102,6 +102,16 @@ object ScreenParser {
     fun pickToOpen(rows: List<Row>, count: Int): List<Row> =
         (rows.filter { it.unread }.ifEmpty { rows }).take(count)
 
+    /**
+     * [target] on this screen. If its preview changed since, because a message arrived, the title is
+     * enough as long as only one conversation in [all] has it. Email senders often have several.
+     */
+    fun find(screen: UiNode, target: Row, all: Collection<Row>): Row? {
+        val here = rows(screen)
+        return here.firstOrNull { it.identity == target.identity }
+            ?: here.filter { it.title == target.title }.singleOrNull()?.takeIf { all.count { r -> r.title == target.title } == 1 }
+    }
+
     /** The scrollable area with the most text: the messages, rather than a toolbar or tab strip. */
     fun mainArea(root: UiNode): UiNode? =
         root.walk().filter { it.scrollable }

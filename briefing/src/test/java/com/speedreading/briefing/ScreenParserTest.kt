@@ -63,6 +63,13 @@ class ScreenParserTest {
         assertEquals(listOf("Ana", "Cy"), ScreenParser.pickToOpen(rows.filterNot { it.unread }, 3).map { it.title })
     }
 
+    @Test fun `finds a row again after its preview changed, unless the title is ambiguous`() {
+        val before = ScreenParser.rows(screen(list(row(200, "Ana", "one"), row(400, "Bank", "a"), row(600, "Bank", "b"))))
+        val now = screen(list(row(200, "Ana", "two"), row(400, "Bank", "c")))
+        assertEquals("two", ScreenParser.find(now, before[0], before)?.body)
+        assertNull(ScreenParser.find(now, before[1], before))
+    }
+
     @Test fun `marks own bubbles and skips drafts, buttons and clocks`() {
         val chat = list(
             text("Can you send the report?", box(40, 300, 700, 380)), text("10:32", box(40, 380, 120, 400)),

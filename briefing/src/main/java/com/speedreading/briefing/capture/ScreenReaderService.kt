@@ -75,15 +75,18 @@ class ScreenReaderService : AccessibilityService() {
         }
     }
 
-    /** Hands text to [emit] as it is found. Returns a problem to show the user, or null. */
-    suspend fun readApp(config: AppConfig, emit: suspend (List<CapturedItem>) -> Unit): String? = withContext(Dispatchers.Default) {
-        val budget = patience * (25_000L + config.pages * 5_000L + config.open * 15_000L)
+    /**
+     * Hands text to [emit] as it is found, and says what it did through [report]. The last report
+     * stands. Returns a problem to show the user, or null.
+     */
+    suspend fun readApp(config: AppConfig, report: (String) -> Unit = {}, emit: suspend (List<CapturedItem>) -> Unit): String? = withContext(Dispatchers.Default) {
+        val budget = patience * (25_000L + config.pages * 5_000L + (if (config.open > 0) 30_000L else 0) + config.open * 20_000L)
         var problem: String? = null
-        val finished = withTimeoutOrNull(budget) { problem = drive(config, emit); true }
+        val finished = withTimeoutOrNull(budget) { problem = drive(config, report, emit); true }
         if (finished == null) "${config.label} took too long, so it may be incomplete." else problem
     }
 
-    private suspend fun drive(config: AppConfig, emit: suspend (List<CapturedItem>) -> Unit): String? {
+    private suspend fun drive(config: AppConfig, report: (String) -> Unit, emit: suspend (List<CapturedItem>) -> Unit): String? {
         val label = config.label
         if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) return "The phone was locked."
         val launch = packageManager.getLaunchIntentForPackage(config.pkg) ?: return "$label isn't installed."
@@ -93,15 +96,24 @@ class ScreenReaderService : AccessibilityService() {
         if (ScreenParser.hasPassword(screen)) return "$label is asking for a password."
 
         val rows = LinkedHashMap<String, Row>()
-        var scrolled = 0
-        for (page in 0 until config.pages) {
-            ScreenParser.rows(screen).forEach { rows.putIfAbsent(it.identity, it) }
-            if (page == config.pages - 1 || !scroll(screen, config.pkg, forward = true)) break
-            scrolled++
+        val chosen = mutableSetOf<String>()
+        var page = 0
+        var hasList = false
+        while (true) {
+            page++
+            for (row in ScreenParser.rows(screen)) {
+                hasList = true
+                if (config.skips("${row.title}\n${row.body}")) continue
+                rows.putIfAbsent(row.identity, row)
+                if (page <= config.pages || row.unread) chosen += row.identity
+            }
+            // Pinned chats can push the unread ones off the first screen, so look further for those.
+            val more = page < config.pages || (page < MAX_SCREENS && rows.values.count { it.unread } < config.open)
+            if (!more || !scroll(screen, config.pkg, forward = true)) break
             screen = settle(config.pkg) ?: break
         }
 
-        if (rows.isEmpty()) {
+        if (!hasList) {
             // No inbox here, for example because the app reopened on a conversation. Take it as it is.
             val lines = ScreenParser.transcript(screen)
             if (lines.isEmpty()) return "Found no text in $label."
@@ -109,22 +121,31 @@ class ScreenReaderService : AccessibilityService() {
             emit(listOf(item(config, label, lines.joinToString("\n"), Source.OPENED)))
             return null
         }
-        val wanted = rows.values.filterNot { config.skips("${it.title}\n${it.body}") }
         val now = System.currentTimeMillis()
-        emit(wanted.mapIndexed { i, r ->
+        emit(rows.values.filter { it.identity in chosen }.mapIndexed { i, r ->
             // Inboxes list the newest first. Stagger the times so that order survives sorting.
             item(config, r.title, r.body, Source.ROW, r.identity, now - i)
         })
 
-        if (config.open == 0) return null
-        repeat(scrolled) { screen = settle(config.pkg)?.also { scroll(it, config.pkg, forward = false) } ?: return null }
+        val previews = "$label: read ${chosen.size} previews"
+        if (config.open == 0) {
+            report("$previews. Opening conversations is off for this app.")
+            return null
+        }
         var missed = 0
-        for (target in ScreenParser.pickToOpen(wanted, config.open)) {
-            val list = settle(config.pkg) ?: return "Stopped reading $label because another app came up."
-            // The nodes from earlier are stale, so find the same row on the screen as it is now.
-            val row = ScreenParser.rows(list).firstOrNull { it.identity == target.identity }
-            if (row == null || !act(row.node, config.pkg, AccessibilityNodeInfo.ACTION_CLICK)) { missed++; continue }
+        var opened = 0
+        val targets = ScreenParser.pickToOpen(rows.values.toList(), config.open)
+        report("$previews, opened 0 of ${targets.size} conversations.")
+        for (target in targets) {
+            val row = locate(target, rows.values, config.pkg)
+            if (row == null || !act(row.node, config.pkg, AccessibilityNodeInfo.ACTION_CLICK)) {
+                if (rootInActiveWindow?.packageName != config.pkg) return "Stopped reading $label because something else came up in front."
+                missed++
+                continue
+            }
             var open = awaitOpened(config.pkg, rows.keys) ?: run { missed++; null } ?: continue
+            opened++
+            report("$previews, opened $opened of ${targets.size} conversations.")
             if (!ScreenParser.hasPassword(open)) {
                 var lines = ScreenParser.transcript(open)
                 for (i in 0 until 2) {
@@ -143,6 +164,23 @@ class ScreenReaderService : AccessibilityService() {
         CapturedItem(sha(c.pkg, title, source.name, identity), c.pkg, c.label, title, null, text, time, source)
 
     private fun isList(screen: UiNode, known: Set<String>) = ScreenParser.rows(screen).any { it.identity in known }
+
+    /**
+     * Finds [target] in the list as it is now: on this screen, then upwards, then downwards. Nodes seen
+     * earlier can't be reused, and an app may lose its place in the list after a conversation closes.
+     */
+    private suspend fun locate(target: Row, all: Collection<Row>, pkg: String): Row? {
+        var screen = settle(pkg) ?: return null
+        ScreenParser.find(screen, target, all)?.let { return it }
+        for (forward in listOf(false, true)) {
+            for (i in 0 until MAX_SCREENS * 2) {
+                if (!scroll(screen, pkg, forward)) break
+                screen = settle(pkg) ?: return null
+                ScreenParser.find(screen, target, all)?.let { return it }
+            }
+        }
+        return null
+    }
 
     private suspend fun awaitOpened(pkg: String, known: Set<String>): UiNode? {
         repeat(6) {
@@ -220,6 +258,9 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     companion object {
+        /** How far down a list to look for unread conversations. */
+        private const val MAX_SCREENS = 6
+
         val instance = MutableStateFlow<ScreenReaderService?>(null)
 
         /** Multiplies every time limit. Tests raise it, because emulators can be very slow. */

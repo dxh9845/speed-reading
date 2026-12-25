@@ -68,7 +68,7 @@ class DriveAppTest {
     private fun read(config: AppConfig): Pair<List<CapturedItem>, String?> = runBlocking {
         val service = ScreenReaderService.instance.filterNotNull().first()
         val items = mutableListOf<CapturedItem>()
-        val problem = service.withStopButton({}) { label -> label("FakeChat"); service.readApp(config) { items += it } }
+        val problem = service.withStopButton({}) { label -> label("FakeChat"); service.readApp(config, { Log.i("DriveAppTest", it) }) { items += it } }
         items.forEach { Log.i("DriveAppTest", "${it.source} ${it.conversation}: ${it.text.replace('\n', '|')}") }
         Log.i("DriveAppTest", "problem: $problem")
         items to problem
@@ -88,7 +88,7 @@ class DriveAppTest {
         val (items, problem) = read(fake.copy(open = 5))
         assertEquals(null, problem)
         val opened = items.filter { it.source == Source.OPENED }
-        assertEquals(listOf("Ana", "Cy"), opened.map { it.conversation })
+        assertEquals(listOf("Ana", "Cy", "Zed"), opened.map { it.conversation })
         val lines = opened[0].text.lines()
         assertEquals(listOf("Ana line 0", "Ana line 1", "Me: Reply 2"), lines.take(3))
         assertTrue("scrolls inside the conversation", lines.size > 20)

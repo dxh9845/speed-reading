@@ -229,7 +229,7 @@ private fun AppCard(config: AppConfig, onChange: (AppConfig) -> Unit, onRemove: 
                 Choices(listOf(0, 3, 5, 10), config.open, { if (it == 0) "None" else "$it" }) { onChange(config.copy(open = it)) }
                 Text(
                     if (config.open == 0) "Reads the inbox previews only. Nothing gets marked as read."
-                    else "Gets full messages, but marks them as read, and senders may see a read receipt.",
+                    else "Opens unread conversations first, scrolling down to find them. Gets full messages, but marks them as read, and senders may see a read receipt.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

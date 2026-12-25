@@ -173,6 +173,7 @@ fun BriefingScreen(
             TextButton(onSettings) { Text("Open settings") }
         }
         items(run.notices) { Notice(it) }
+        items(run.report) { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         section("Priority people", briefing.priority, onOpen, onDone)
         section("Needs a reply", briefing.reply, onOpen, onDone)

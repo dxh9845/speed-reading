@@ -16,7 +16,13 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-data class RunState(val running: Boolean = false, val step: String = "", val notices: List<String> = emptyList())
+data class RunState(
+    val running: Boolean = false,
+    val step: String = "",
+    val notices: List<String> = emptyList(),
+    /** What was read in each app, so it is clear when something wasn't opened. */
+    val report: List<String> = emptyList(),
+)
 
 /** One briefing: read the chosen apps, come back, then summarise with this app in front. */
 class BriefingRunner(private val app: BriefingApp) {
@@ -34,9 +40,10 @@ class BriefingRunner(private val app: BriefingApp) {
         mutable.value = RunState(running = true, step = "Starting")
         job = app.scope.launch {
             val notices = mutableListOf<String>()
+            val report = linkedMapOf<String, String>()
             try {
                 app.vault.purge()
-                if (readScreens) readApps(notices)
+                if (readScreens) readApps(notices, report)
                 summarise(notices)
                 app.vault.updateMessages { it.copy(lastRun = System.currentTimeMillis()) }
             } catch (e: CancellationException) {
@@ -45,7 +52,7 @@ class BriefingRunner(private val app: BriefingApp) {
             } catch (e: Exception) {
                 notices += "Something went wrong (${e.javaClass.simpleName}). Your messages are still shown below."
             } finally {
-                mutable.value = RunState(notices = notices)
+                mutable.value = RunState(notices = notices, report = report.values.toList())
             }
         }
     }
@@ -54,7 +61,7 @@ class BriefingRunner(private val app: BriefingApp) {
         job?.cancel()
     }
 
-    private suspend fun readApps(notices: MutableList<String>) {
+    private suspend fun readApps(notices: MutableList<String>, report: MutableMap<String, String>) {
         val apps = app.vault.settings.value.apps.filter { it.screen }
         if (apps.isEmpty()) return
         val reader = ScreenReaderService.instance.value
@@ -69,7 +76,7 @@ class BriefingRunner(private val app: BriefingApp) {
                 for (config in apps) {
                     mutable.value = RunState(running = true, step = "Reading ${config.label}")
                     label(config.label)
-                    reader.readApp(config) { app.vault.add(it) }?.let { notices += it }
+                    reader.readApp(config, { report[config.pkg] = it }) { app.vault.add(it) }?.let { notices += it }
                 }
             }
         }
