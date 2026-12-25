@@ -29,3 +29,9 @@ jobs:
         with:
           name: speedread-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Briefing debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: briefing-debug-apk
+          path: briefing/build/outputs/apk/debug/briefing-debug.apk

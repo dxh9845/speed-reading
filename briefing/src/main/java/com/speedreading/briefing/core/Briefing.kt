@@ -1,0 +1,108 @@
+package com.speedreading.briefing.core
+
+data class Conversation(
+    val key: String,
+    val pkg: String,
+    val app: String,
+    val title: String,
+    val transcript: String,
+    val time: Long,
+) {
+    val hash = sha(PROMPT_VERSION, key, transcript)
+}
+
+data class Card(val conversation: Conversation, val triage: Triage?, val priority: Boolean, val done: Boolean)
+
+data class Briefing(
+    val priority: List<Card> = emptyList(),
+    val reply: List<Card> = emptyList(),
+    val todo: List<Card> = emptyList(),
+    val raw: List<Card> = emptyList(),
+    val fyi: List<Card> = emptyList(),
+    val ignored: List<Card> = emptyList(),
+    val done: List<Card> = emptyList(),
+) {
+    /** Never says all clear unless every message was actually looked at. */
+    val headline: String
+        get() {
+            val open = priority + reply + todo + raw + fyi
+            val unread = open.count { it.triage == null }
+            val act = open.count { it.triage?.category in setOf(Category.NEEDS_REPLY, Category.TO_DO) }
+            val seen = open.size + ignored.size + done.size
+            val todoText = if (act == 1) "1 thing needs you" else "$act things need you"
+            return when {
+                seen == 0 -> "No messages collected yet"
+                unread > 0 && act > 0 -> "$todoText, plus $unread not summarised"
+                unread > 0 -> "$unread not summarised yet"
+                act > 0 -> todoText
+                else -> ALL_CLEAR
+            }
+        }
+
+    companion object {
+        const val ALL_CLEAR = "Nothing needs you"
+    }
+}
+
+object Briefings {
+    /** Adds new items, skipping repeats. A fresh reading of an open conversation replaces the old one. */
+    fun add(existing: List<CapturedItem>, new: List<CapturedItem>): List<CapturedItem> {
+        val reread = new.filter { it.source == Source.OPENED }.map { it.key }.toSet()
+        val kept = existing.filterNot { it.source == Source.OPENED && it.key in reread }
+        val seen = new.filter { it.source != Source.NOTIFICATION }.associate { it.id to it.seen }
+        return (kept + new).distinctBy { it.id }.map { i -> seen[i.id]?.let { i.copy(seen = it) } ?: i }
+    }
+
+    fun expire(m: Messages, s: Settings, now: Long): Messages {
+        val hours = s.apps.associate { it.pkg to it.retentionHours }
+        val items = m.items.filter { now - it.seen < (hours[it.pkg] ?: s.retentionHours) * 3_600_000L }
+        // A summary is message content too, so it goes when its messages do.
+        val live = conversations(items).associateBy { it.key }
+        return m.copy(
+            items = items,
+            results = m.results.filter { (key, r) -> live[key]?.hash == r.hash },
+            done = m.done.intersect(live.values.map { it.hash }.toSet()),
+        )
+    }
+
+    fun conversations(items: List<CapturedItem>): List<Conversation> =
+        items.groupBy { it.key }.map { (key, group) ->
+            val sorted = group.sortedBy { it.time }
+            val texts = sorted.map { normalize(it.text).trimEnd('…', '.', ' ') }
+            val lines = sorted.filterIndexed { i, _ ->
+                // The same message often arrives as a notification, an inbox row and an open screen.
+                texts.indices.none { j ->
+                    j != i && texts[i] in texts[j] && (texts[j].length > texts[i].length || j < i) &&
+                        (sorted[i].source != Source.NOTIFICATION || sorted[j].source != Source.NOTIFICATION)
+                }
+            }.map { if (it.sender != null && it.sender != it.conversation) "${it.sender}: ${it.text}" else it.text }
+            Conversation(key, group[0].pkg, group[0].app, sorted.last().conversation, lines.joinToString("\n"), sorted.last().time)
+        }.sortedByDescending { it.time }
+
+    fun isPriority(title: String, transcript: String, names: List<String>) = names.any { raw ->
+        val name = Regex.escape(normalize(raw))
+        name.isNotEmpty() && raw.isNotBlank() && (
+            Regex("(?<![\\p{L}\\p{N}])$name(?![\\p{L}\\p{N}])").containsMatchIn(normalize(title)) ||
+                // In a group chat the person is the sender of a line, not the title.
+                transcript.lineSequence().any { Regex("^$name(?![\\p{L}\\p{N}])[^:]{0,30}:").containsMatchIn(normalize(it)) }
+            )
+    }
+
+    fun build(m: Messages, s: Settings): Briefing {
+        val cards = conversations(m.items).map { c ->
+            Card(c, m.results[c.key]?.takeIf { it.hash == c.hash }?.triage, isPriority(c.title, c.transcript, s.priority), c.hash in m.done)
+        }.sortedWith(compareBy({ it.triage?.urgency ?: Urgency.NONE }, { -it.conversation.time }))
+        val (done, open) = cards.partition { it.done }
+        val (priority, rest) = open.partition { it.priority }
+        fun of(c: Category) = rest.filter { it.triage?.category == c }
+        return Briefing(
+            priority = priority,
+            reply = of(Category.NEEDS_REPLY),
+            todo = of(Category.TO_DO),
+            raw = rest.filter { it.triage == null },
+            fyi = of(Category.FYI),
+            ignored = of(Category.IGNORE),
+            done = done,
+        )
+    }
+}

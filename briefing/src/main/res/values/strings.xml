@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Briefing</string>
+    <string name="listener_name">Briefing: collect notifications</string>
+    <string name="reader_name">Briefing: read chosen apps</string>
+    <string name="reader_description">When you tap \"Brief me\", Briefing opens the apps you chose, reads the text on screen, and comes back. It never types or sends anything. Text stays encrypted on this phone.</string>
+</resources>

@@ -8,6 +8,7 @@
 .externalNativeBuild
 .cxx
 app/build/
+briefing/build/
 *.apk
 *.aab
 *.keystore

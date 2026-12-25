@@ -4,6 +4,9 @@ An Android speed-reading app. Feed it a PDF, a text file, or pasted text and it
 paces you through the content with your choice of focus mode, speed, and
 highlighting.
 
+> This repository also holds **[Briefing](briefing/README.md)**, a separate app that summarises your
+> messages on the phone.
+
 ## Features
 
 **Three focus modes**
