@@ -62,7 +62,8 @@ class BriefingRunner(private val app: BriefingApp) {
     }
 
     private suspend fun readApps(notices: MutableList<String>, report: MutableMap<String, String>) {
-        val apps = app.vault.settings.value.apps.filter { it.screen }
+        val (apps, off) = app.vault.settings.value.apps.partition { it.screen }
+        off.forEach { report[it.pkg] = "${it.label}: not opened, because \"Open and read the screen\" is off for it in Settings." }
         if (apps.isEmpty()) return
         val reader = ScreenReaderService.instance.value
         if (reader == null) {
@@ -76,7 +77,15 @@ class BriefingRunner(private val app: BriefingApp) {
                 for (config in apps) {
                     mutable.value = RunState(running = true, step = "Reading ${config.label}")
                     label(config.label)
-                    reader.readApp(config, { report[config.pkg] = it }) { app.vault.add(it) }?.let { notices += it }
+                    // A failure in one app shouldn't cost the others.
+                    val problem = try {
+                        reader.readApp(config, { report[config.pkg] = it }) { app.vault.add(it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "Couldn't read ${config.label} (${e.javaClass.simpleName})."
+                    }
+                    if (problem != null) notices += problem
                 }
             }
         }
@@ -126,7 +135,7 @@ class BriefingRunner(private val app: BriefingApp) {
             ai = app.ai,
             awaitForeground = { foreground.first { it } },
             now = System::currentTimeMillis,
-            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t, c.notes))) } },
+            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t, c.notesKey))) } },
             onProgress = { mutable.value = RunState(running = true, step = "Summarising ${it + 1} of ${todo.size}") },
         )
         when (outcome) {

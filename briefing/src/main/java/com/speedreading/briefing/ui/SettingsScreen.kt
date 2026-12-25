@@ -222,6 +222,7 @@ private fun AppCard(config: AppConfig, onChange: (AppConfig) -> Unit, onRemove: 
             }
             SwitchRow("Collect notifications", config.notifications) { onChange(config.copy(notifications = it)) }
             SwitchRow("Open and read the screen", config.screen) { onChange(config.copy(screen = it)) }
+            if (!config.screen) Text("Briefing won't open this app.", style = MaterialTheme.typography.bodySmall)
             if (config.screen) {
                 Text("Screens of the inbox to read")
                 Choices(listOf(1, 2, 3), config.pages, { "$it" }) { onChange(config.copy(pages = it)) }
@@ -273,7 +274,7 @@ private fun AppPicker(taken: Set<String>, onDismiss: () -> Unit, onPick: (AppCon
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0))
-                .map { AppConfig(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+                .map { AppConfig(it.activityInfo.packageName, it.loadLabel(pm).toString(), screen = true) }
                 .distinctBy { it.pkg }
                 .filter { it.pkg !in taken && it.pkg != context.packageName }
                 .sortedBy { it.label.lowercase() }

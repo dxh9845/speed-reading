@@ -71,6 +71,8 @@ class BriefingTest {
         assertEquals(0, Briefings.pending(m, appWith()).size)
         val s = appWith(notes = "Ana is never urgent")
         assertEquals("Ana is never urgent", Briefings.pending(m, s).single().notes)
+        val redone = m.copy(results = m.results.mapValues { it.value.copy(notes = Briefings.pending(m, s).single().notesKey) })
+        assertEquals(0, Briefings.pending(redone, s).size)
         assertEquals(1, Briefings.build(Briefings.expire(m, s, 1), s).done.size)
     }
 

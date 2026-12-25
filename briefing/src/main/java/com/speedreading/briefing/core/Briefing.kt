@@ -11,6 +11,9 @@ data class Conversation(
     val notes: String = "",
 ) {
     val hash = sha(PROMPT_VERSION, key, transcript)
+
+    /** Saved with a result. The number changes when notes are used differently, to redo only the apps that have them. */
+    val notesKey = if (notes.isBlank()) "" else "2|$notes"
 }
 
 data class Card(val conversation: Conversation, val triage: Triage?, val priority: Boolean, val done: Boolean)
@@ -69,7 +72,7 @@ object Briefings {
 
     /** What still needs the AI: new or changed messages, and those whose app has new notes. */
     fun pending(m: Messages, s: Settings) = conversations(m.items, s).filter { c ->
-        m.results[c.key].let { it == null || it.hash != c.hash || it.notes != c.notes }
+        m.results[c.key].let { it == null || it.hash != c.hash || it.notes != c.notesKey }
     }
 
     private fun applySkips(item: CapturedItem, config: AppConfig?): CapturedItem? {

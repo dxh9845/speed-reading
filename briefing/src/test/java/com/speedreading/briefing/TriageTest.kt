@@ -30,12 +30,21 @@ class TriageTest {
         assertEquals(emptyList<String>(), Prompt.parse(json("FYI", """["none", null, ""]"""), source)!!.actions)
     }
 
-    @Test fun `notes reach the prompt outside the messages, and can cause an ignore`() {
-        val p = Prompt.user(conversation("x").copy(notes = "Ignore PIN prompts"), "hi")
-        assertTrue(p.indexOf("Ignore PIN prompts") in 0 until p.indexOf("<messages>"))
-        assertFalse("Notes" in Prompt.user(conversation("x"), "hi"))
+    @Test fun `notes go with the rules, not the messages, and can cause an ignore`() {
+        assertTrue("Ignore PIN prompts" in Prompt.system("Signal", "Ignore PIN prompts"))
+        assertFalse("PIN" in Prompt.user(conversation("x").copy(notes = "Ignore PIN prompts"), "hi"))
+        assertFalse("Extra rules" in Prompt.system("Signal", " "))
         val t = Prompt.parse(json("IGNORE", """["Enter PIN"]"""), source, hasNotes = true)!!
         assertEquals(Category.IGNORE to emptyList<String>(), t.category to t.actions)
+    }
+
+    @Test fun `spots a summary that repeats the notes`() {
+        val notes = "Enter PIN is just part of the app. Family group messages are only FYI."
+        val c = conversation("Mary").copy(transcript = "Mary: are you coming to dinner with the family?")
+        assertTrue(Prompt.repeatsNotes("Entering the PIN is just part of the app.", notes, c))
+        assertTrue(Prompt.repeatsNotes("Family group messages are only FYI.", notes, c))
+        assertFalse(Prompt.repeatsNotes("Mary asks if you're coming to the family dinner.", notes, c))
+        assertFalse(Prompt.repeatsNotes("Mary sent the group a link.", notes, c))
     }
 
     @Test fun `rejects unusable answers`() {

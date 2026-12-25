@@ -88,7 +88,15 @@ class GeminiNano : Triager {
         }
     }
 
-    override suspend fun triage(c: Conversation): Triage? = try {
+    override suspend fun triage(c: Conversation): Triage? {
+        val t = ask(c) ?: return null
+        if (c.notes.isBlank()) return t
+        // A summary of the notes is useless, so ask again without them.
+        if (Prompt.repeatsNotes(t.summary, c.notes, c)) return ask(c.copy(notes = ""))
+        return t.copy(actions = t.actions.filterNot { Prompt.repeatsNotes(it, c.notes, c) })
+    }
+
+    private suspend fun ask(c: Conversation): Triage? = try {
         if (tokenLimit == 0) {
             systemPrompt = Feature.SYSTEM_PROMPT in model.getAvailableFeatures()
             tokenLimit = model.getTokenLimit()
@@ -110,13 +118,14 @@ class GeminiNano : Triager {
 
     private fun request(c: Conversation, text: String): GenerateContentRequest {
         val user = Prompt.user(c, text)
+        val system = Prompt.system(c.app, c.notes)
         val settings: GenerateContentRequest.Builder.() -> Unit = {
             temperature = 0f
             candidateCount = 1
             maxOutputTokens = OUTPUT_TOKENS
         }
-        return if (systemPrompt) generateContentRequest(SystemInstruction(Prompt.SYSTEM), TextPart(user), settings)
-        else generateContentRequest(TextPart(Prompt.SYSTEM + "\n\n" + user), settings)
+        return if (systemPrompt) generateContentRequest(SystemInstruction(system), TextPart(user), settings)
+        else generateContentRequest(TextPart(system + "\n\n" + user), settings)
     }
 
     private fun classify(e: GenAiException): AiFailure {
