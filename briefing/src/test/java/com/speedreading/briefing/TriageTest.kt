@@ -30,6 +30,14 @@ class TriageTest {
         assertEquals(emptyList<String>(), Prompt.parse(json("FYI", """["none", null, ""]"""), source)!!.actions)
     }
 
+    @Test fun `notes reach the prompt outside the messages, and can cause an ignore`() {
+        val p = Prompt.user(conversation("x").copy(notes = "Ignore PIN prompts"), "hi")
+        assertTrue(p.indexOf("Ignore PIN prompts") in 0 until p.indexOf("<messages>"))
+        assertFalse("Notes" in Prompt.user(conversation("x"), "hi"))
+        val t = Prompt.parse(json("IGNORE", """["Enter PIN"]"""), source, hasNotes = true)!!
+        assertEquals(Category.IGNORE to emptyList<String>(), t.category to t.actions)
+    }
+
     @Test fun `rejects unusable answers`() {
         listOf("", "I can't help", "{\"category\":", "{}", json("MAYBE"), "[1]", "} {").forEach { assertNull(it, Prompt.parse(it, source)) }
     }

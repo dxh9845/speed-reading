@@ -39,12 +39,30 @@ Opening a conversation marks it as read and may send a read receipt, so it is of
 4. For each app, choose whether to collect notifications, read the screen, or both.
 5. In Android's settings, set Briefing's battery use to **Unrestricted**, so Samsung doesn't stop it.
 
+## Tuning an app
+
+Each app in Settings has two boxes:
+
+- **Notes for the AI** are added to the prompt for that app. Saving new notes redoes its summaries on
+  the next run. They guide the summaries, not how Briefing moves around the app.
+- **Never show text containing** is applied in code, so it always works. Use it for things such as
+  Signal's "enter PIN" prompt.
+
+Swipe a card away, or tap **Done**, to dismiss it. It comes back if a new message arrives.
+
 ## Building
 
 ```bash
 ./gradlew :briefing:assembleDebug        # briefing/build/outputs/apk/debug/briefing-debug.apk
 ./gradlew :briefing:testDebugUnitTest
+./gradlew :briefing:connectedDebugAndroidTest   # drives a pretend chat app; use an emulator
 ```
+
+`connectedDebugAndroidTest` uninstalls Briefing when it finishes, which deletes its settings.
+
+An APK only installs over another one signed with the same key. Debug keys differ between computers,
+and each CI run makes a new one, so keep building in one place if you want to keep your settings. The
+AI model belongs to Android's AICore, so it doesn't live in the app's own data.
 
 The build fails if any library adds the `INTERNET` permission.
 

@@ -95,7 +95,7 @@ class BriefingRunner(private val app: BriefingApp) {
 
     private suspend fun summarise(notices: MutableList<String>) {
         val messages = app.vault.messages.value
-        val todo = Briefings.conversations(messages.items).filter { messages.results[it.key]?.hash != it.hash }
+        val todo = Briefings.pending(messages, app.vault.settings.value)
         if (todo.isEmpty()) return
 
         val paused = messages.aiPausedUntil
@@ -119,7 +119,7 @@ class BriefingRunner(private val app: BriefingApp) {
             ai = app.ai,
             awaitForeground = { foreground.first { it } },
             now = System::currentTimeMillis,
-            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t))) } },
+            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t, c.notes))) } },
             onProgress = { mutable.value = RunState(running = true, step = "Summarising ${it + 1} of ${todo.size}") },
         )
         when (outcome) {

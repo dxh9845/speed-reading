@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,16 +24,24 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -52,6 +61,7 @@ import com.speedreading.briefing.core.Briefings
 import com.speedreading.briefing.core.Card as BriefingCard
 import com.speedreading.briefing.core.Conversation
 import com.speedreading.briefing.core.Urgency
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -63,8 +73,10 @@ fun AppUi(app: BriefingApp) {
     val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialTheme(colorScheme = colors) {
         var inSettings by rememberSaveable { mutableStateOf(false) }
+        val snackbar = remember { SnackbarHostState() }
         BackHandler(inSettings) { inSettings = false }
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 TopAppBar(
                     title = { Text(if (inSettings) "Settings" else "Briefing") },
@@ -72,13 +84,13 @@ fun AppUi(app: BriefingApp) {
                 )
             },
         ) { padding ->
-            if (inSettings) SettingsScreen(app, padding) else BriefingHost(app, padding) { inSettings = true }
+            if (inSettings) SettingsScreen(app, padding) else BriefingHost(app, padding, snackbar) { inSettings = true }
         }
     }
 }
 
 @Composable
-private fun BriefingHost(app: BriefingApp, padding: PaddingValues, openSettings: () -> Unit) {
+private fun BriefingHost(app: BriefingApp, padding: PaddingValues, snackbar: SnackbarHostState, openSettings: () -> Unit) {
     val messages by app.vault.messages.collectAsStateWithLifecycle()
     val settings by app.vault.settings.collectAsStateWithLifecycle()
     val run by app.runner.state.collectAsStateWithLifecycle()
@@ -86,6 +98,7 @@ private fun BriefingHost(app: BriefingApp, padding: PaddingValues, openSettings:
     val briefing = remember(messages, settings) { Briefings.build(messages, settings) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var undo by remember { mutableStateOf<Job?>(null) }
     BriefingScreen(
         briefing = briefing,
         run = run,
@@ -97,7 +110,18 @@ private fun BriefingHost(app: BriefingApp, padding: PaddingValues, openSettings:
         onSettings = openSettings,
         onOpen = { openSource(context, it) },
         onDone = { c, done ->
-            scope.launch { app.vault.updateMessages { it.copy(done = if (done) it.done + c.hash else it.done - c.hash) } }
+            // App scope, so that leaving the screen doesn't lose it.
+            fun mark(done: Boolean) = app.scope.launch {
+                app.vault.updateMessages { it.copy(done = if (done) it.done + c.hash else it.done - c.hash) }
+            }
+            mark(done)
+            if (done) {
+                undo?.cancel()
+                undo = scope.launch {
+                    val result = snackbar.showSnackbar("${c.title} dismissed", "Undo", duration = SnackbarDuration.Short)
+                    if (result == SnackbarResult.ActionPerformed) mark(false)
+                }
+            }
         },
     )
 }
@@ -165,7 +189,7 @@ private fun LazyListScope.section(
 ) {
     if (cards.isEmpty()) return
     item(key = title) { Text(title, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium) }
-    items(cards, key = { it.conversation.key }) { ConversationCard(it, onOpen, onDone) }
+    items(cards, key = { it.conversation.key }) { Dismissible(it, onDone) { ConversationCard(it, onOpen, onDone) } }
 }
 
 private fun LazyListScope.folded(
@@ -175,6 +199,28 @@ private fun LazyListScope.folded(
     if (cards.isEmpty()) return
     item(key = title) { TextButton(toggle) { Text("${if (open) "Hide" else "Show"} ${title.lowercase()} (${cards.size})") } }
     if (open) items(cards, key = { it.conversation.key }) { ConversationCard(it, onOpen, onDone) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Dismissible(card: BriefingCard, onDone: (Conversation, Boolean) -> Unit, content: @Composable () -> Unit) {
+    val dismiss by rememberUpdatedState { onDone(card.conversation, true) }
+    val state = rememberSwipeToDismissBoxState(
+        // Always settles back. The card leaves because it moves to Done, so Undo finds it in place.
+        confirmValueChange = {
+            if (it != SwipeToDismissBoxValue.Settled) dismiss()
+            false
+        },
+    )
+    SwipeToDismissBox(
+        state,
+        backgroundContent = {
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Dismiss")
+                Text("Dismiss")
+            }
+        },
+    ) { content() }
 }
 
 @Composable

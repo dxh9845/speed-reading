@@ -7,6 +7,8 @@ data class Conversation(
     val title: String,
     val transcript: String,
     val time: Long,
+    /** Not part of the hash, so that editing notes doesn't bring back things already done. */
+    val notes: String = "",
 ) {
     val hash = sha(PROMPT_VERSION, key, transcript)
 }
@@ -57,7 +59,7 @@ object Briefings {
         val hours = s.apps.associate { it.pkg to it.retentionHours }
         val items = m.items.filter { now - it.seen < (hours[it.pkg] ?: s.retentionHours) * 3_600_000L }
         // A summary is message content too, so it goes when its messages do.
-        val live = conversations(items).associateBy { it.key }
+        val live = conversations(items, s).associateBy { it.key }
         return m.copy(
             items = items,
             results = m.results.filter { (key, r) -> live[key]?.hash == r.hash },
@@ -65,8 +67,24 @@ object Briefings {
         )
     }
 
-    fun conversations(items: List<CapturedItem>): List<Conversation> =
-        items.groupBy { it.key }.map { (key, group) ->
+    /** What still needs the AI: new or changed messages, and those whose app has new notes. */
+    fun pending(m: Messages, s: Settings) = conversations(m.items, s).filter { c ->
+        m.results[c.key].let { it == null || it.hash != c.hash || it.notes != c.notes }
+    }
+
+    private fun applySkips(item: CapturedItem, config: AppConfig?): CapturedItem? {
+        if (config == null || config.skip.isEmpty()) return item
+        // In an opened conversation, drop just the matching lines. Otherwise the whole thing is the match.
+        if (item.source == Source.OPENED && item.conversation != item.app) {
+            val kept = item.text.lines().filterNot(config::skips)
+            return if (kept.isEmpty()) null else item.copy(text = kept.joinToString("\n"))
+        }
+        return item.takeUnless { config.skips("${it.conversation}\n${it.text}") }
+    }
+
+    fun conversations(all: List<CapturedItem>, s: Settings = Settings()): List<Conversation> {
+        val apps = s.apps.associateBy { it.pkg }
+        return all.mapNotNull { applySkips(it, apps[it.pkg]) }.groupBy { it.key }.map { (key, group) ->
             val sorted = group.sortedBy { it.time }
             val texts = sorted.map { normalize(it.text).trimEnd('…', '.', ' ') }
             val lines = sorted.filterIndexed { i, _ ->
@@ -76,8 +94,9 @@ object Briefings {
                         (sorted[i].source != Source.NOTIFICATION || sorted[j].source != Source.NOTIFICATION)
                 }
             }.map { if (it.sender != null && it.sender != it.conversation) "${it.sender}: ${it.text}" else it.text }
-            Conversation(key, group[0].pkg, group[0].app, sorted.last().conversation, lines.joinToString("\n"), sorted.last().time)
+            Conversation(key, group[0].pkg, group[0].app, sorted.last().conversation, lines.joinToString("\n"), sorted.last().time, apps[group[0].pkg]?.notes.orEmpty())
         }.sortedByDescending { it.time }
+    }
 
     fun isPriority(title: String, transcript: String, names: List<String>) = names.any { raw ->
         val name = Regex.escape(normalize(raw))
@@ -89,7 +108,7 @@ object Briefings {
     }
 
     fun build(m: Messages, s: Settings): Briefing {
-        val cards = conversations(m.items).map { c ->
+        val cards = conversations(m.items, s).map { c ->
             Card(c, m.results[c.key]?.takeIf { it.hash == c.hash }?.triage, isPriority(c.title, c.transcript, s.priority), c.hash in m.done)
         }.sortedWith(compareBy({ it.triage?.urgency ?: Urgency.NONE }, { -it.conversation.time }))
         val (done, open) = cards.partition { it.done }

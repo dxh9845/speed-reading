@@ -52,6 +52,28 @@ class BriefingTest {
         assertTrue(gone.items.isEmpty() && gone.results.isEmpty())
     }
 
+    private fun appWith(vararg skip: String, notes: String = "") =
+        Settings(apps = listOf(AppConfig("p", "App", skip = skip.toList(), notes = notes)))
+
+    @Test fun `skip phrases hide rows, whole screens and single lines, on whole words only`() {
+        val items = listOf(
+            item("Enter your PIN", "To help you remember it"),
+            item("App", "Welcome\nEnter PIN\nForgot?", source = Source.OPENED),
+            item("Ana", "Going shopping?\nMy pin is stuck\nCall me", source = Source.OPENED),
+        )
+        val c = Briefings.conversations(items, appWith("pin")).single()
+        assertEquals("Going shopping?\nCall me", c.transcript)
+        assertEquals(3, Briefings.conversations(items, appWith(" ")).size)
+    }
+
+    @Test fun `new notes redo the summary but keep things done`() {
+        val m = messages(listOf(item("Ana", "x")), Category.TO_DO).let { it.copy(done = setOf(Briefings.conversations(it.items)[0].hash)) }
+        assertEquals(0, Briefings.pending(m, appWith()).size)
+        val s = appWith(notes = "Ana is never urgent")
+        assertEquals("Ana is never urgent", Briefings.pending(m, s).single().notes)
+        assertEquals(1, Briefings.build(Briefings.expire(m, s, 1), s).done.size)
+    }
+
     @Test fun `an inbox row that is still there stays, and stays done`() {
         val old = item("Ana", "x", 0, Source.ROW)
         val m = messages(listOf(old), Category.FYI).let { it.copy(done = setOf(Briefings.conversations(it.items)[0].hash)) }

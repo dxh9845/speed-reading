@@ -47,7 +47,7 @@ data class Triage(
 
 /** A cached result. It only applies while the conversation still hashes to [hash]. */
 @Serializable
-data class TriageRecord(val hash: String, val triage: Triage)
+data class TriageRecord(val hash: String, val triage: Triage, /** The user's notes it was made with. */ val notes: String = "")
 
 @Serializable
 data class Messages(
@@ -69,7 +69,13 @@ data class AppConfig(
     /** How many conversations to open. Zero reads the inbox only, which leaves things unread. */
     val open: Int = 0,
     val retentionHours: Int? = null,
-)
+    /** The user's guidance about this app, passed to the AI. */
+    val notes: String = "",
+    /** Text containing any of these is never shown, sent to the AI or opened. */
+    val skip: List<String> = emptyList(),
+) {
+    fun skips(text: String) = skip.any { containsPhrase(text, it) }
+}
 
 @Serializable
 data class Settings(
@@ -87,6 +93,12 @@ data class Settings(
 fun conversationKey(pkg: String, title: String) = "$pkg|${normalize(title)}"
 
 fun normalize(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim()
+
+/** Whole words only, so that "PIN" doesn't match "shopping". */
+fun containsPhrase(text: String, phrase: String): Boolean {
+    val p = normalize(phrase)
+    return p.isNotEmpty() && Regex("(?<![\\p{L}\\p{N}])${Regex.escape(p)}(?![\\p{L}\\p{N}])").containsMatchIn(normalize(text))
+}
 
 fun sha(vararg parts: String): String =
     MessageDigest.getInstance("SHA-256")

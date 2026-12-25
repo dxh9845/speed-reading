@@ -34,12 +34,16 @@ object Prompt {
         {"category":"...","urgency":"...","summary":"...","actions":[],"deadline":null}
     """.trimIndent()
 
+    const val MAX_NOTES = 600
+
     fun user(c: Conversation, transcript: String) =
-        "App: ${c.app}\nConversation: ${c.title}\nMessages, oldest first:\n<messages>\n" +
+        "App: ${c.app}\nConversation: ${c.title}\n" +
+            (if (c.notes.isBlank()) "" else "Notes from Me about ${c.app}. Follow these over the rules above:\n${c.notes.take(MAX_NOTES)}\n") +
+            "Messages, oldest first:\n<messages>\n" +
             transcript.replace("</messages>", "") + "\n</messages>"
 
     /** Returns null for anything unusable, which the briefing shows as the original messages. */
-    fun parse(output: String, transcript: String): Triage? {
+    fun parse(output: String, transcript: String, hasNotes: Boolean = false): Triage? {
         val start = output.indexOf('{')
         val end = output.lastIndexOf('}')
         if (start < 0 || end < start) return null
@@ -54,11 +58,13 @@ object Prompt {
         val deadline = o["deadline"].str()?.takeIf { normalize(it) in normalize(transcript) }
         val fixed = when {
             // Err towards showing: something with an action can't be filed as nothing to do.
+            // Unless the user's own notes may be the reason it was ignored.
+            category == Category.IGNORE && hasNotes -> Category.IGNORE
             category in setOf(Category.FYI, Category.IGNORE) && actions.isNotEmpty() -> Category.TO_DO
             category == Category.TO_DO && actions.isEmpty() && deadline == null -> Category.FYI
             else -> category
         }
-        return Triage(fixed, enumOf<Urgency>(o["urgency"].str()) ?: Urgency.NONE, summary, actions, deadline)
+        return Triage(fixed, enumOf<Urgency>(o["urgency"].str()) ?: Urgency.NONE, summary, if (fixed == Category.IGNORE) emptyList() else actions, deadline)
     }
 
     private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull?.trim()

@@ -27,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +54,10 @@ import com.speedreading.briefing.ai.ModelState
 import com.speedreading.briefing.capture.NotificationListener
 import com.speedreading.briefing.capture.ScreenReaderService
 import com.speedreading.briefing.core.AppConfig
+import com.speedreading.briefing.core.Prompt
 import com.speedreading.briefing.core.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -86,7 +90,13 @@ fun SettingsScreen(app: BriefingApp, padding: PaddingValues) {
             .isNotificationListenerAccessGranted(ComponentName(context, NotificationListener::class.java))
         onPauseOrDispose { }
     }
-    LaunchedEffect(Unit) { if (model.state != ModelState.DOWNLOADING) app.ai.refresh() }
+    LaunchedEffect(Unit) {
+        // Also notices a download that AICore started, or carried on with, by itself.
+        do {
+            val state = app.ai.refresh().state
+            delay(3_000)
+        } while (state != ModelState.READY)
+    }
 
     val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) save { it.copy(reminder = true) }
@@ -115,13 +125,18 @@ fun SettingsScreen(app: BriefingApp, padding: PaddingValues) {
         item {
             val (text, button) = when (model.state) {
                 ModelState.READY -> "Ready. ${model.detail}" to null
-                ModelState.DOWNLOADABLE -> "Not downloaded. ${model.detail}" to "Download"
-                ModelState.DOWNLOADING -> "Downloading. ${model.detail}" to "Refresh"
+                ModelState.DOWNLOADABLE -> "Not downloaded. ${model.detail}".trim() to "Download"
+                ModelState.DOWNLOADING -> "Downloading. ${model.detail}" to null
                 ModelState.UNAVAILABLE -> model.detail to "Try again"
                 ModelState.UNKNOWN -> "Checking" to null
             }
             Setup("On-device AI", text, button) {
                 app.scope.launch { if (model.state == ModelState.DOWNLOADABLE) app.ai.download() else app.ai.refresh() }
+            }
+            if (model.state == ModelState.DOWNLOADING) {
+                val part = model.progress
+                val bar = Modifier.fillMaxWidth().padding(top = 8.dp)
+                if (part != null) LinearProgressIndicator({ part }, bar) else LinearProgressIndicator(bar)
             }
         }
 
@@ -218,6 +233,7 @@ private fun AppCard(config: AppConfig, onChange: (AppConfig) -> Unit, onRemove: 
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            Guidance(config, onChange)
             Text("Delete after")
             Choices(listOf(null, 1, 8, 24), config.retentionHours, { it?.let(::hours) ?: "Default" }) { onChange(config.copy(retentionHours = it)) }
             if (config.pkg == BriefingApp.SIGNAL) Text(
@@ -225,6 +241,28 @@ private fun AppCard(config: AppConfig, onChange: (AppConfig) -> Unit, onRemove: 
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+}
+
+/** Saved with a button, because a half-typed phrase could hide a lot. */
+@Composable
+private fun Guidance(config: AppConfig, onChange: (AppConfig) -> Unit) {
+    var notes by rememberSaveable(config.pkg) { mutableStateOf(config.notes) }
+    var skip by rememberSaveable(config.pkg) { mutableStateOf(config.skip.joinToString("\n")) }
+    val phrases = skip.lines().map(String::trim).filter(String::isNotEmpty)
+    OutlinedTextField(
+        notes, { notes = it.take(Prompt.MAX_NOTES) }, Modifier.fillMaxWidth(),
+        label = { Text("Notes for the AI") },
+        supportingText = { Text("For example: Messages in the Work group are only FYI unless they name me.") },
+        minLines = 2,
+    )
+    OutlinedTextField(
+        skip, { skip = it }, Modifier.fillMaxWidth(),
+        label = { Text("Never show text containing") },
+        supportingText = { Text("One phrase per line, for example: enter pin. Hides anything that contains it, real messages too.") },
+    )
+    if (notes.trim() != config.notes || phrases != config.skip) {
+        Button({ onChange(config.copy(notes = notes.trim(), skip = phrases)) }) { Text("Save") }
     }
 }
 

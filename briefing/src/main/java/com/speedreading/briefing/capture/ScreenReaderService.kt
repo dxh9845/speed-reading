@@ -77,7 +77,7 @@ class ScreenReaderService : AccessibilityService() {
 
     /** Hands text to [emit] as it is found. Returns a problem to show the user, or null. */
     suspend fun readApp(config: AppConfig, emit: suspend (List<CapturedItem>) -> Unit): String? = withContext(Dispatchers.Default) {
-        val budget = 25_000L + config.pages * 5_000L + config.open * 15_000L
+        val budget = patience * (25_000L + config.pages * 5_000L + config.open * 15_000L)
         var problem: String? = null
         val finished = withTimeoutOrNull(budget) { problem = drive(config, emit); true }
         if (finished == null) "${config.label} took too long, so it may be incomplete." else problem
@@ -105,11 +105,13 @@ class ScreenReaderService : AccessibilityService() {
             // No inbox here, for example because the app reopened on a conversation. Take it as it is.
             val lines = ScreenParser.transcript(screen)
             if (lines.isEmpty()) return "Found no text in $label."
+            if (lines.any(config::skips)) return "$label opened on a screen you've set to skip, so its messages weren't read. Open $label, clear that screen, and try again."
             emit(listOf(item(config, label, lines.joinToString("\n"), Source.OPENED)))
             return null
         }
+        val wanted = rows.values.filterNot { config.skips("${it.title}\n${it.body}") }
         val now = System.currentTimeMillis()
-        emit(rows.values.mapIndexed { i, r ->
+        emit(wanted.mapIndexed { i, r ->
             // Inboxes list the newest first. Stagger the times so that order survives sorting.
             item(config, r.title, r.body, Source.ROW, r.identity, now - i)
         })
@@ -117,7 +119,7 @@ class ScreenReaderService : AccessibilityService() {
         if (config.open == 0) return null
         repeat(scrolled) { screen = settle(config.pkg)?.also { scroll(it, config.pkg, forward = false) } ?: return null }
         var missed = 0
-        for (target in ScreenParser.pickToOpen(rows.values.toList(), config.open)) {
+        for (target in ScreenParser.pickToOpen(wanted, config.open)) {
             val list = settle(config.pkg) ?: return "Stopped reading $label because another app came up."
             // The nodes from earlier are stale, so find the same row on the screen as it is now.
             val row = ScreenParser.rows(list).firstOrNull { it.identity == target.identity }
@@ -167,7 +169,7 @@ class ScreenReaderService : AccessibilityService() {
     private suspend fun settle(pkg: String, timeout: Long = 5_000): UiNode? {
         var last: UiNode? = null
         var lastText: List<String?>? = null
-        val end = System.currentTimeMillis() + timeout
+        val end = System.currentTimeMillis() + timeout * patience
         while (System.currentTimeMillis() < end) {
             delay(350)
             val root = rootInActiveWindow?.takeIf { it.packageName == pkg } ?: continue
@@ -219,5 +221,8 @@ class ScreenReaderService : AccessibilityService() {
 
     companion object {
         val instance = MutableStateFlow<ScreenReaderService?>(null)
+
+        /** Multiplies every time limit. Tests raise it, because emulators can be very slow. */
+        var patience = 1L
     }
 }

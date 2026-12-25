@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- A pretend chat app for Briefing to drive. It installs with the test and is removed after. -->
+    <application android:label="FakeChat" android:theme="@android:style/Theme.Material.Light">
+        <activity android:name="com.speedreading.briefing.FakeInbox" android:exported="true" android:process=":fake">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.speedreading.briefing.FakeChat" android:process=":fake" />
+    </application>
+</manifest>

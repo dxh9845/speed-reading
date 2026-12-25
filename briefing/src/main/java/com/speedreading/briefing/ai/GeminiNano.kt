@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class ModelState { UNKNOWN, READY, DOWNLOADABLE, DOWNLOADING, UNAVAILABLE }
 
-data class ModelInfo(val state: ModelState = ModelState.UNKNOWN, val detail: String = "")
+/** [progress] runs from 0 to 1, or is null when the size isn't known. */
+data class ModelInfo(val state: ModelState = ModelState.UNKNOWN, val detail: String = "", val progress: Float? = null)
 
 class GeminiNano : Triager {
     private val model by lazy { Generation.getClient() }
@@ -31,11 +32,15 @@ class GeminiNano : Triager {
     private var tokenLimit = 0
     private var systemPrompt = false
 
+    private var downloading = false
+
     suspend fun refresh(): ModelInfo {
+        if (downloading) return info.value
         info.value = try {
             when (model.checkStatus()) {
                 FeatureStatus.AVAILABLE -> ModelInfo(ModelState.READY, runCatching { model.getBaseModelName() }.getOrDefault(""))
-                FeatureStatus.DOWNLOADABLE -> ModelInfo(ModelState.DOWNLOADABLE)
+                // Keeps the reason the last download failed on screen.
+                FeatureStatus.DOWNLOADABLE -> info.value.takeIf { it.state == ModelState.DOWNLOADABLE } ?: ModelInfo(ModelState.DOWNLOADABLE)
                 FeatureStatus.DOWNLOADING -> ModelInfo(ModelState.DOWNLOADING)
                 else -> ModelInfo(ModelState.UNAVAILABLE, "Gemini Nano isn't available on this phone right now.")
             }
@@ -47,23 +52,39 @@ class GeminiNano : Triager {
         return info.value
     }
 
+    /**
+     * The model belongs to Android's AICore, not to this app, so check first: after a reinstall it is
+     * usually still on the phone.
+     */
     suspend fun download() {
+        if (downloading || refresh().state == ModelState.READY) return
+        downloading = true
         info.value = ModelInfo(ModelState.DOWNLOADING)
         try {
             var failure: String? = null
+            var total = 0L
             model.download().collect {
                 when (it) {
-                    is DownloadStatus.DownloadProgress ->
-                        info.value = ModelInfo(ModelState.DOWNLOADING, "${it.totalBytesDownloaded / 1_000_000} MB")
+                    is DownloadStatus.DownloadStarted -> total = it.bytesToDownload
+                    is DownloadStatus.DownloadProgress -> {
+                        val done = it.totalBytesDownloaded
+                        info.value = if (total > 0) {
+                            val part = (done.toFloat() / total).coerceIn(0f, 1f)
+                            ModelInfo(ModelState.DOWNLOADING, "${(part * 100).toInt()}% (${done / 1_000_000} of ${total / 1_000_000} MB)", part)
+                        } else ModelInfo(ModelState.DOWNLOADING, "${done / 1_000_000} MB so far")
+                    }
                     is DownloadStatus.DownloadFailed -> failure = describe(it.e)
                     else -> Unit
                 }
             }
+            downloading = false
             if (failure != null) info.value = ModelInfo(ModelState.DOWNLOADABLE, failure!!) else refresh()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             info.value = ModelInfo(ModelState.DOWNLOADABLE, describe(e))
+        } finally {
+            downloading = false
         }
     }
 
@@ -82,7 +103,7 @@ class GeminiNano : Triager {
             request = request(c, text)
             tokens = model.countTokens(request).totalTokens
         }
-        model.generateContent(request).candidates.firstOrNull()?.text?.let { Prompt.parse(it, text) }
+        model.generateContent(request).candidates.firstOrNull()?.text?.let { Prompt.parse(it, text, c.notes.isNotBlank()) }
     } catch (e: GenAiException) {
         throw classify(e)
     }
