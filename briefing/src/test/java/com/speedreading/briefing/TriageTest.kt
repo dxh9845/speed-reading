@@ -47,6 +47,21 @@ class TriageTest {
         assertFalse(Prompt.repeatsNotes("Mary sent the group a link.", notes, c))
     }
 
+    @Test fun `puts the name in when the AI writes someone`() {
+        val c = conversation("Ana")
+        assertEquals("Ana asks if you're free.", Prompt.nameSender("Someone asks if you're free.", c))
+        assertEquals("Ana needs someone to help.", Prompt.nameSender("Ana needs someone to help.", c))
+        val group = c.copy(title = "Family", transcript = "Mary: dinner?\nMe: yes\nhttps://x.com")
+        assertEquals("Mary asks about dinner.", Prompt.nameSender("The sender asks about dinner.", group))
+        // Two people wrote, so a guess could name the wrong one.
+        assertEquals("Someone is late.", Prompt.nameSender("Someone is late.", group.copy(transcript = "Mary: hi\nJoe: late")))
+    }
+
+    @Test fun `reads the topic and copes without one`() {
+        assertEquals(Topic.MONEY, Prompt.parse("""{"category":"FYI","summary":"s","topic":"money"}""", "")!!.topic)
+        assertNull(Prompt.parse("""{"category":"FYI","summary":"s","topic":"Bananas"}""", "")!!.topic)
+    }
+
     @Test fun `rejects unusable answers`() {
         listOf("", "I can't help", "{\"category\":", "{}", json("MAYBE"), "[1]", "} {").forEach { assertNull(it, Prompt.parse(it, source)) }
     }

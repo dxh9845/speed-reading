@@ -112,6 +112,7 @@ class GeminiNano : Triager {
             tokens = model.countTokens(request).totalTokens
         }
         model.generateContent(request).candidates.firstOrNull()?.text?.let { Prompt.parse(it, text, c.notes.isNotBlank()) }
+        ?.let { it.copy(summary = Prompt.nameSender(it.summary, c)) }
     } catch (e: GenAiException) {
         throw classify(e)
     }

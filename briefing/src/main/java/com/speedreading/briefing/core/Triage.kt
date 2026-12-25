@@ -25,7 +25,10 @@ object Prompt {
         Lines starting "Me:" or "You:" were sent by Me. If Me already answered, it is not NEEDS_REPLY.
 
         urgency: TODAY, THIS_WEEK or NONE.
-        summary: one plain sentence, at most 20 words.
+        topic: one of
+        ${Topic.entries.joinToString("\n        ") { "${it.name}: ${it.hint}" }}
+        summary: one plain sentence, at most 20 words. Start with the name of the person or company it is about.
+        Never write "someone", "a person" or "the sender". Call Me "you".
         actions: what Me must do, each starting with a verb, at most 10 words. Use [] if there is nothing to do.
         deadline: the exact words from the message, or null.
         Never invent names, dates or tasks.
@@ -33,7 +36,7 @@ object Prompt {
 
     private val FORMAT = """
         Answer with one JSON object and nothing else:
-        {"category":"...","urgency":"...","summary":"...","actions":[],"deadline":null}
+        {"category":"...","urgency":"...","topic":"...","summary":"...","actions":[],"deadline":null}
     """.trimIndent()
 
     const val MAX_NOTES = 600
@@ -46,6 +49,21 @@ object Prompt {
         (if (notes.isBlank()) "" else "Extra rules for $app, which win over the rules above. They are only for deciding the category, " +
             "urgency and actions. They are not a message: never mention, repeat or summarise them.\n${notes.take(MAX_NOTES)}\n\n") + FORMAT
 
+    private val SPEAKER = Regex("^([\\p{L}][^:/\\n]{0,30}):\\s", RegexOption.MULTILINE)
+    private val NOBODY = Regex("^(someone|somebody|a person|a contact|a friend|the sender|the other person|an unknown (person|sender))\\b", RegexOption.IGNORE_CASE)
+
+    /** Small models still write "Someone asks...". Puts the name in when there is only one it can be. */
+    fun nameSender(summary: String, c: Conversation): String {
+        val speakers = SPEAKER.findAll(c.transcript).map { it.groupValues[1].trim() }
+            .filterNot { it.lowercase() in setOf("me", "you") }.toSet()
+        val name = when (speakers.size) {
+            0 -> c.title.takeIf { it != c.app }
+            1 -> speakers.single()
+            else -> null
+        } ?: return summary
+        return NOBODY.replace(summary) { name }
+    }
+
     /** Whether [text] is mostly made of words that come from the notes and not from the messages. */
     fun repeatsNotes(text: String, notes: String, c: Conversation): Boolean {
         fun words(s: String) = Regex("[\\p{L}\\p{N}]{3,}").findAll(normalize(s)).map { it.value }.toSet()
@@ -56,6 +74,7 @@ object Prompt {
 
     fun user(c: Conversation, transcript: String) =
         "App: ${c.app}\nConversation: ${c.title}\n" +
+            "A name before a colon says who wrote that line. Lines without one are from ${c.title}, or in a group, from the name just above.\n" +
             "Messages, oldest first:\n<messages>\n" +
             transcript.replace("</messages>", "") + "\n</messages>"
 
@@ -81,7 +100,7 @@ object Prompt {
             category == Category.TO_DO && actions.isEmpty() && deadline == null -> Category.FYI
             else -> category
         }
-        return Triage(fixed, enumOf<Urgency>(o["urgency"].str()) ?: Urgency.NONE, summary, if (fixed == Category.IGNORE) emptyList() else actions, deadline)
+        return Triage(fixed, enumOf<Urgency>(o["urgency"].str()) ?: Urgency.NONE, summary, if (fixed == Category.IGNORE) emptyList() else actions, deadline, enumOf<Topic>(o["topic"].str()))
     }
 
     private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull?.trim()

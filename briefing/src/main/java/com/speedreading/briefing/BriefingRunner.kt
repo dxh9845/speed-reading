@@ -135,7 +135,7 @@ class BriefingRunner(private val app: BriefingApp) {
             ai = app.ai,
             awaitForeground = { foreground.first { it } },
             now = System::currentTimeMillis,
-            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t, c.notesKey))) } },
+            onResult = { c, t -> app.vault.updateMessages { it.copy(results = it.results + (c.key to TriageRecord(c.hash, t, c.promptKey))) } },
             onProgress = { mutable.value = RunState(running = true, step = "Summarising ${it + 1} of ${todo.size}") },
         )
         when (outcome) {

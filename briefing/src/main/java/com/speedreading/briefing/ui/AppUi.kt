@@ -7,19 +7,30 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +39,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -41,8 +53,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,11 +72,12 @@ import com.speedreading.briefing.core.Briefing
 import com.speedreading.briefing.core.Briefings
 import com.speedreading.briefing.core.Card as BriefingCard
 import com.speedreading.briefing.core.Conversation
+import com.speedreading.briefing.core.Topic
 import com.speedreading.briefing.core.Urgency
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +122,11 @@ private fun BriefingHost(app: BriefingApp, padding: PaddingValues, snackbar: Sna
         onStop = { app.runner.stop() },
         onSettings = openSettings,
         onOpen = { openSource(context, it) },
+        onTopic = { c, topic ->
+            app.scope.launch {
+                app.vault.updateSettings { it.copy(topics = if (topic == null) it.topics - c.key else it.topics + (c.key to topic)) }
+            }
+        },
         onDone = { c, done ->
             // App scope, so that leaving the screen doesn't lose it.
             fun mark(done: Boolean) = app.scope.launch {
@@ -138,7 +156,12 @@ fun BriefingScreen(
     onSettings: () -> Unit,
     onOpen: (Conversation) -> Unit,
     onDone: (Conversation, Boolean) -> Unit,
+    onTopic: (Conversation, Topic?) -> Unit,
 ) {
+    var picked by rememberSaveable { mutableStateOf<Topic?>(null) }
+    // The last card of a topic can go while it is selected. Show everything again then.
+    val topic = picked?.takeIf { it in briefing.topics }
+    val shown = remember(briefing, topic) { briefing.only(topic) }
     // The AI stops when the screen goes off.
     val view = LocalView.current
     DisposableEffect(run.running) {
@@ -175,31 +198,84 @@ fun BriefingScreen(
         items(run.notices) { Notice(it) }
         items(run.report) { Text(it, style = MaterialTheme.typography.bodySmall) }
 
-        section("Priority people", briefing.priority, onOpen, onDone)
-        section("Needs a reply", briefing.reply, onOpen, onDone)
-        section("To do", briefing.todo, onOpen, onDone)
-        section("Not summarised", briefing.raw, onOpen, onDone)
-        section("FYI", briefing.fyi, onOpen, onDone)
-        folded("Ignored", briefing.ignored, showIgnored, { showIgnored = !showIgnored }, onOpen, onDone)
-        folded("Done", briefing.done, showDone, { showDone = !showDone }, onOpen, onDone)
+        if (briefing.topics.size > 1) item { TopicFilter(briefing, topic) { picked = it } }
+
+        section(Section.PRIORITY, shown.priority, onOpen, onDone, onTopic)
+        section(Section.REPLY, shown.reply, onOpen, onDone, onTopic)
+        section(Section.TODO, shown.todo, onOpen, onDone, onTopic)
+        section(Section.RAW, shown.raw, onOpen, onDone, onTopic)
+        section(Section.FYI, shown.fyi, onOpen, onDone, onTopic)
+        folded(Section.IGNORED, shown.ignored, showIgnored, { showIgnored = !showIgnored }, onOpen, onDone, onTopic)
+        folded(Section.DONE, shown.done, showDone, { showDone = !showDone }, onOpen, onDone, onTopic)
     }
 }
 
 private fun LazyListScope.section(
-    title: String, cards: List<BriefingCard>, onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit,
+    section: Section, cards: List<BriefingCard>,
+    onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit, onTopic: (Conversation, Topic?) -> Unit,
 ) {
     if (cards.isEmpty()) return
-    item(key = title) { Text(title, Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium) }
-    items(cards, key = { it.conversation.key }) { Dismissible(it, onDone) { ConversationCard(it, onOpen, onDone) } }
+    item(key = section.name) {
+        Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon(section.icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(section.title, style = MaterialTheme.typography.titleMedium)
+            Text("${cards.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    items(cards, key = { it.conversation.key }) {
+        Dismissible(it, onDone) { ConversationCard(it, section, onOpen, onDone, onTopic) }
+    }
 }
 
 private fun LazyListScope.folded(
-    title: String, cards: List<BriefingCard>, open: Boolean, toggle: () -> Unit,
-    onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit,
+    section: Section, cards: List<BriefingCard>, open: Boolean, toggle: () -> Unit,
+    onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit, onTopic: (Conversation, Topic?) -> Unit,
 ) {
     if (cards.isEmpty()) return
-    item(key = title) { TextButton(toggle) { Text("${if (open) "Hide" else "Show"} ${title.lowercase()} (${cards.size})") } }
-    if (open) items(cards, key = { it.conversation.key }) { ConversationCard(it, onOpen, onDone) }
+    item(key = section.name) {
+        TextButton(toggle) {
+            Icon(section.icon, null, Modifier.padding(end = 8.dp))
+            Text("${if (open) "Hide" else "Show"} ${section.title.lowercase()} (${cards.size})")
+        }
+    }
+    if (open) items(cards, key = { it.conversation.key }) { ConversationCard(it, section, onOpen, onDone, onTopic) }
+}
+
+@Composable
+private fun TopicFilter(briefing: Briefing, selected: Topic?, onSelect: (Topic?) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { FilterChip(selected == null, { onSelect(null) }, { Text("All") }) }
+        items(briefing.topics.toList(), key = { it.first }) { (topic, count) ->
+            FilterChip(
+                selected == topic, { onSelect(if (selected == topic) null else topic) },
+                { Text("${topic.label} $count") },
+                leadingIcon = { Icon(topic.icon, null, Modifier.size(18.dp), tint = topic.colors.first) },
+            )
+        }
+    }
+}
+
+/** The topic's icon. Tap it to pick another. */
+@Composable
+private fun TopicBadge(card: BriefingCard, onTopic: (Conversation, Topic?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val (background, foreground) = card.topic.colors
+    Box {
+        Surface({ choosing = true }, Modifier.size(40.dp), shape = CircleShape, color = background, contentColor = foreground) {
+            Box(contentAlignment = Alignment.Center) { Icon(card.topic.icon, "${card.topic.label}. Change topic") }
+        }
+        DropdownMenu(choosing, { choosing = false }) {
+            Topic.entries.forEach { topic ->
+                DropdownMenuItem(
+                    { Text(topic.label) },
+                    { choosing = false; onTopic(card.conversation, topic) },
+                    leadingIcon = { Icon(topic.icon, null, tint = topic.colors.first) },
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem({ Text("Let the AI choose") }, { choosing = false; onTopic(card.conversation, null) })
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -232,21 +308,44 @@ private fun Notice(text: String) {
 }
 
 @Composable
-private fun ConversationCard(card: BriefingCard, onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit) {
+private fun ConversationCard(
+    card: BriefingCard, section: Section,
+    onOpen: (Conversation) -> Unit, onDone: (Conversation, Boolean) -> Unit, onTopic: (Conversation, Topic?) -> Unit,
+) {
     val c = card.conversation
     val t = card.triage
+    val (background, foreground) = section.colors
     var original by rememberSaveable(c.hash) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${c.app}") { onOpen(c) }) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(c.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val due = t?.deadline ?: when (t?.urgency) {
-                Urgency.TODAY -> "Today"
-                Urgency.THIS_WEEK -> "This week"
-                else -> null
+    Card(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${c.app}") { onOpen(c) },
+        colors = CardDefaults.cardColors(background, foreground),
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                TopicBadge(card, onTopic)
+                Column(Modifier.weight(1f)) {
+                    Text(c.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${c.app} · ${card.topic.label}", style = MaterialTheme.typography.labelMedium)
+                }
+                val due = t?.deadline ?: when (t?.urgency) {
+                    Urgency.TODAY -> "Today"
+                    Urgency.THIS_WEEK -> "This week"
+                    else -> null
+                }
+                if (due != null) Surface(
+                    shape = CircleShape,
+                    color = if (t?.urgency == Urgency.TODAY) MaterialTheme.colorScheme.error else foreground,
+                    contentColor = if (t?.urgency == Urgency.TODAY) MaterialTheme.colorScheme.onError else background,
+                ) {
+                    Text(
+                        due, Modifier.widthIn(max = 140.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(listOfNotNull(c.app, due).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             if (t != null) {
-                Text(t.summary)
+                Text(t.summary, Modifier.padding(top = 4.dp))
                 t.actions.forEach { Text("→ $it", fontWeight = FontWeight.Medium) }
             }
             if (t == null || original) Text(
@@ -256,10 +355,11 @@ private fun ConversationCard(card: BriefingCard, onOpen: (Conversation) -> Unit,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                TextButton({ original = !original }, contentPadding = PaddingValues(0.dp)) {
+                val buttons = ButtonDefaults.textButtonColors(contentColor = foreground)
+                TextButton({ original = !original }, contentPadding = PaddingValues(0.dp), colors = buttons) {
                     Text(if (original) "Show less" else "Original")
                 }
-                TextButton({ onDone(c, !card.done) }) { Text(if (card.done) "Not done" else "Done") }
+                TextButton({ onDone(c, !card.done) }, colors = buttons) { Text(if (card.done) "Not done" else "Done") }
             }
         }
     }

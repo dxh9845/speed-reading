@@ -33,6 +33,20 @@ data class CapturedItem(
 @Serializable
 enum class Category { NEEDS_REPLY, TO_DO, FYI, IGNORE }
 
+/** What a conversation is about. Separate from [Category], which is what to do about it. */
+@Serializable
+enum class Topic(val label: String, val hint: String) {
+    PEOPLE("Family & friends", "personal chat with family or friends"),
+    WORK("Work", "jobs, colleagues, clients, school"),
+    MONEY("Money", "bills, banks, payments, tax"),
+    PLANS("Plans & travel", "events, invitations, appointments, trips"),
+    SHOPPING("Shopping", "orders, deliveries, returns"),
+    HEALTH("Health", "doctors, medicine, fitness"),
+    HOME("Home", "housing, repairs, utilities, neighbours"),
+    NEWS("News & promos", "newsletters, adverts, social media"),
+    OTHER("Other", "anything else"),
+}
+
 @Serializable
 enum class Urgency { TODAY, THIS_WEEK, NONE }
 
@@ -43,11 +57,12 @@ data class Triage(
     val summary: String,
     val actions: List<String> = emptyList(),
     val deadline: String? = null,
+    val topic: Topic? = null,
 )
 
 /** A cached result. It only applies while the conversation still hashes to [hash]. */
 @Serializable
-data class TriageRecord(val hash: String, val triage: Triage, /** The user's notes it was made with. */ val notes: String = "")
+data class TriageRecord(val hash: String, val triage: Triage, /** [Conversation.promptKey] at the time. */ val notes: String = "")
 
 @Serializable
 data class Messages(
@@ -87,6 +102,8 @@ data class Settings(
     /** ISO day numbers, Monday = 1. */
     val days: Set<Int> = setOf(1, 2, 3, 4, 5),
     val retentionHours: Int = 48,
+    /** Topics the user picked, by conversation. These win over the AI. */
+    val topics: Map<String, Topic> = emptyMap(),
     val seeded: Boolean = false,
 )
 

@@ -16,7 +16,7 @@ class BriefingTest {
     private fun messages(items: List<CapturedItem>, category: Category?) = Messages(
         items,
         if (category == null) emptyMap()
-        else Briefings.conversations(items).associate { it.key to TriageRecord(it.hash, Triage(category, summary = "s")) },
+        else Briefings.conversations(items).associate { it.key to TriageRecord(it.hash, Triage(category, summary = "s"), it.promptKey) },
     )
 
     @Test fun `reposted notifications are stored once`() {
@@ -66,14 +66,25 @@ class BriefingTest {
         assertEquals(3, Briefings.conversations(items, appWith(" ")).size)
     }
 
-    @Test fun `new notes redo the summary but keep things done`() {
-        val m = messages(listOf(item("Ana", "x")), Category.TO_DO).let { it.copy(done = setOf(Briefings.conversations(it.items)[0].hash)) }
+    @Test fun `new notes redo the summary, except for things already done`() {
+        val m = messages(listOf(item("Ana", "x")), Category.TO_DO)
         assertEquals(0, Briefings.pending(m, appWith()).size)
         val s = appWith(notes = "Ana is never urgent")
-        assertEquals("Ana is never urgent", Briefings.pending(m, s).single().notes)
-        val redone = m.copy(results = m.results.mapValues { it.value.copy(notes = Briefings.pending(m, s).single().notesKey) })
-        assertEquals(0, Briefings.pending(redone, s).size)
-        assertEquals(1, Briefings.build(Briefings.expire(m, s, 1), s).done.size)
+        val c = Briefings.pending(m, s).single()
+        assertEquals("Ana is never urgent", c.notes)
+        assertEquals(0, Briefings.pending(m.copy(results = m.results.mapValues { it.value.copy(notes = c.promptKey) }), s).size)
+        val done = m.copy(done = setOf(c.hash))
+        assertEquals(0, Briefings.pending(done, s).size)
+        assertEquals(1, Briefings.build(Briefings.expire(done, s, 1), s).done.size)
+    }
+
+    @Test fun `a chosen topic wins over the AI, and filters`() {
+        val items = listOf(item("Ana", "x"), item("Bank", "y"))
+        val m = messages(items, Category.FYI).let { m -> m.copy(results = m.results.mapValues { it.value.copy(triage = it.value.triage.copy(topic = Topic.NEWS)) }) }
+        val b = Briefings.build(m, Settings(topics = mapOf(items[1].key to Topic.MONEY)))
+        assertEquals(mapOf(Topic.MONEY to 1, Topic.NEWS to 1), b.topics)
+        assertEquals(listOf("Bank"), b.only(Topic.MONEY).fyi.map { it.conversation.title })
+        assertEquals(2, b.only(null).fyi.size)
     }
 
     @Test fun `an inbox row that is still there stays, and stays done`() {

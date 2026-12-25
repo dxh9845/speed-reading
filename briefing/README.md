@@ -48,6 +48,10 @@ Each app in Settings has two boxes:
 - **Never show text containing** is applied in code, so it always works. Use it for things such as
   Signal's "enter PIN" prompt.
 
+Each conversation also gets a topic, such as Work or Money, with its own icon. Filter by topic at the
+top of the briefing. Tap a card's icon to change its topic, and Briefing remembers it for that
+conversation. Card colours show what to do, using your wallpaper's Material You palette.
+
 Swipe a card away, or tap **Done**, to dismiss it. It comes back if a new message arrives.
 
 ## Building

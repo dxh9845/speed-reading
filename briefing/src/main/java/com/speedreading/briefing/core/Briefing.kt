@@ -12,11 +12,14 @@ data class Conversation(
 ) {
     val hash = sha(PROMPT_VERSION, key, transcript)
 
-    /** Saved with a result. The number changes when notes are used differently, to redo only the apps that have them. */
-    val notesKey = if (notes.isBlank()) "" else "2|$notes"
+    /**
+     * Saved with a result, to tell when it should be redone. Raise the number after improving the
+     * prompt. Unlike [hash], this doesn't bring back things already done.
+     */
+    val promptKey = "3|$notes"
 }
 
-data class Card(val conversation: Conversation, val triage: Triage?, val priority: Boolean, val done: Boolean)
+data class Card(val conversation: Conversation, val triage: Triage?, val priority: Boolean, val done: Boolean, val topic: Topic = Topic.OTHER)
 
 data class Briefing(
     val priority: List<Card> = emptyList(),
@@ -27,6 +30,17 @@ data class Briefing(
     val ignored: List<Card> = emptyList(),
     val done: List<Card> = emptyList(),
 ) {
+    private val lists get() = listOf(priority, reply, todo, raw, fyi, ignored, done)
+
+    /** Topics in use, with how many open conversations each has. */
+    val topics: Map<Topic, Int> get() = lists.dropLast(2).flatten().groupingBy { it.topic }.eachCount().toSortedMap()
+
+    fun only(topic: Topic?): Briefing {
+        if (topic == null) return this
+        fun List<Card>.pick() = filter { it.topic == topic }
+        return Briefing(priority.pick(), reply.pick(), todo.pick(), raw.pick(), fyi.pick(), ignored.pick(), done.pick())
+    }
+
     /** Never says all clear unless every message was actually looked at. */
     val headline: String
         get() {
@@ -72,7 +86,7 @@ object Briefings {
 
     /** What still needs the AI: new or changed messages, and those whose app has new notes. */
     fun pending(m: Messages, s: Settings) = conversations(m.items, s).filter { c ->
-        m.results[c.key].let { it == null || it.hash != c.hash || it.notes != c.notesKey }
+        c.hash !in m.done && m.results[c.key].let { it == null || it.hash != c.hash || it.notes != c.promptKey }
     }
 
     private fun applySkips(item: CapturedItem, config: AppConfig?): CapturedItem? {
@@ -112,7 +126,11 @@ object Briefings {
 
     fun build(m: Messages, s: Settings): Briefing {
         val cards = conversations(m.items, s).map { c ->
-            Card(c, m.results[c.key]?.takeIf { it.hash == c.hash }?.triage, isPriority(c.title, c.transcript, s.priority), c.hash in m.done)
+            val triage = m.results[c.key]?.takeIf { it.hash == c.hash }?.triage
+            Card(
+                c, triage, isPriority(c.title, c.transcript, s.priority), c.hash in m.done,
+                topic = s.topics[c.key] ?: triage?.topic ?: Topic.OTHER,
+            )
         }.sortedWith(compareBy({ it.triage?.urgency ?: Urgency.NONE }, { -it.conversation.time }))
         val (done, open) = cards.partition { it.done }
         val (priority, rest) = open.partition { it.priority }
