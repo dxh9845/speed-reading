@@ -55,6 +55,21 @@
 </section>
 
 <div id="loading">Lighting the lanterns</div>
-<script type="module" src="js/main.js"></script>
+<script type="module">
+// Small fills for phones whose WebView has not been updated in a while.
+const C = CanvasRenderingContext2D.prototype;
+if (!C.roundRect) C.roundRect = function (x, y, w, h, r) {
+  this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+  this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+};
+if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function (...kids) { this.textContent = ''; this.append(...kids); };
+// Signs are painted with the display font, so it has to be ready first.
+Promise.all([document.fonts.load('20px Bungee'), document.fonts.load('600 17px Barlow')]).catch(() => {})
+  .then(() => import('./js/main.js'))
+  .catch(e => {
+    console.error(e);
+    document.getElementById('loading').textContent = 'The game could not start. It needs WebGL 2; updating Android System WebView may help.';
+  });
+</script>
 </body>
 </html>

@@ -28,9 +28,7 @@ function applyOptions() {
 
 // ---- scene -----------------------------------------------------------------
 let sun, renderer;
-try { await Promise.all([document.fonts.load('20px Bungee'), document.fonts.load('600 17px Barlow')]); } catch { /* fall back */ }
-try { renderer = new T.WebGLRenderer({ canvas: $('#view'), antialias: true, powerPreference: 'high-performance' }); }
-catch (e) { $('#loading').textContent = 'This device could not start 3D graphics (WebGL 2 is needed). Updating Android System WebView may help.'; throw e; }
+renderer = new T.WebGLRenderer({ canvas: $('#view'), antialias: true, powerPreference: 'high-performance' });
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 1, 0.5, 1800);
 scene.fog = new T.Fog('#e08a86', 110, 640);
 scene.add(new T.HemisphereLight('#b9a4e8', '#7a5a70', 2.1));
