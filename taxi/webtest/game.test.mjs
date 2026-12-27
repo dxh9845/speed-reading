@@ -34,6 +34,11 @@ test('the cab reaches top speed, and Glow goes faster', () => {
   const c = drive(car.createCab(node(0), node(0), 0), straight, 6); assert.ok(c.speed > 28 && c.speed <= car.MAX + 1, `${c.speed}`);
   const b = car.createCab(node(0), node(0), 0); b.glow = 1; drive(b, { ...straight, boost: true }, 2.5); assert.ok(b.speed > 38, `${b.speed}`);
 });
+test('the throttle is analogue, and braking on through zero reverses', () => {
+  const at = gas => drive(car.createCab(node(0), node(0), 0), { steer: 0, gas }, 8).speed;
+  assert.equal(at(0), 0); assert.ok(Math.abs(at(0.5) - 17) < 2.5, `${at(0.5)}`); assert.ok(at(0.25) < at(0.5) && at(0.5) < at(1));
+  const c = car.createCab(node(0), node(2), 0); drive(c, { steer: 0, brake: 1 }, 2); assert.ok(c.speed < -10);
+});
 test('steering right turns right, and braking stops', () => {
   const c = drive(car.createCab(node(0), node(1), 0), { steer: 1, gas: true }, 0.8); assert.ok(c.x < node(0), 'facing +z, right is -x');
   const d = drive(car.createCab(node(0), node(0), 0), straight, 4), v = d.speed; drive(d, { steer: 0, brake: true }, 0.9); assert.ok(v > 25 && d.speed < 2);

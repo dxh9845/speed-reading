@@ -33,25 +33,32 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #pops p.lg { font-size: 38px; animation-duration: 1.9s; }
 @keyframes pop { 0% { transform: translateY(24px) scale(.5); opacity: 0; } 14% { transform: none; opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-56px); opacity: 0; } }
 #combo { position: absolute; left: var(--l); top: calc(var(--t) + 66px); font: 400 22px/1 Bungee; color: var(--teal); }
-#hint { position: absolute; left: 0; right: 0; bottom: calc(var(--b) + 8px); text-align: center; padding: 0 30%; }
+#hint { position: absolute; left: 0; right: 0; bottom: calc(var(--b) + 8px); text-align: center; padding: 0 36% 0 28%; }
 #steer { position: absolute; left: 0; bottom: 0; width: 46%; height: 62%; touch-action: none; }
 #steer div { position: absolute; left: calc(var(--l) + 8px); bottom: calc(var(--b) + 12px); width: 184px; height: 84px; border-radius: 42px; background: #2f255080; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
 #steer i { width: 62px; height: 62px; border-radius: 50%; background: var(--cream); opacity: .92; }
 #steer s { width: 0; border: 11px solid #0000; border-right-color: var(--cream); border-left: 0; }
 #steer s:last-child { border: 11px solid #0000; border-left-color: var(--cream); border-right: 0; }
-#pedals { position: absolute; right: var(--r); bottom: var(--b); width: 224px; height: 190px; pointer-events: none; }
-#pedals button { position: absolute; width: 92px; height: 92px; padding: 0; border-radius: 50%; font-size: 15px; pointer-events: auto; touch-action: none; background: #fff0d9e0; }
-#pedals button.on { transform: scale(.92); background: var(--lamp); }
-#pedals [data-pedal=brake] { right: 0; bottom: 0; background: #ff6b57e6; }
-#pedals [data-pedal=drift] { right: 104px; bottom: 6px; }
-#pedals .boost { right: 14px; bottom: 100px; background: #2f2550d0; color: var(--lamp); width: 84px; height: 84px; }
+#pedals { position: absolute; right: var(--r); bottom: var(--b); width: 276px; height: 200px; pointer-events: none; }
+#pedals button { position: absolute; width: 82px; height: 82px; padding: 0; border-radius: 50%; font-size: 15px; pointer-events: auto; touch-action: none; background: #fff0d9e0; }
+#pedals button.on { transform: scale(.94); background: var(--lamp); }
+#pedals .lever { --v: 0; border-radius: 22px; width: 88px; background: linear-gradient(0deg, var(--full) calc(var(--v) * 100%), var(--rest) 0); }
+#pedals .lever.on { transform: none; background: linear-gradient(0deg, var(--full) calc(var(--v) * 100%), var(--rest) 0); }
+#pedals .gas { --full: #3fe0c5; --rest: #a9e8dcd9; right: 0; bottom: 0; height: 168px; }
+#pedals [data-pedal=brake] { --full: #ff6b57; --rest: #ffb3a5d9; right: 98px; bottom: 0; height: 104px; }
+#pedals [data-pedal=drift] { right: 194px; bottom: 0; }
+#pedals .boost { right: 101px; bottom: 114px; background: #2f2550d0; color: var(--lamp); }
 #pedals .boost.on { background: #5a3f7a; }
-#pedals .gas { right: 116px; bottom: 106px; background: #3fe0c5e6; width: 78px; height: 78px; }
-[data-autogas='1'] .gas { display: none; }
+[data-autogas='1'] #pedals .gas { display: none; }
+[data-autogas='1'] #pedals [data-pedal=brake] { right: 0; } [data-autogas='1'] #pedals .boost { right: 3px; } [data-autogas='1'] #pedals [data-pedal=drift] { right: 98px; }
+#extras { position: absolute; left: calc(var(--l) + 8px); bottom: calc(var(--b) + 106px); display: flex; gap: 8px; pointer-events: none; }
+#extras button { pointer-events: auto; touch-action: none; font-size: 13px; padding: 0 14px; min-height: 48px; background: #2f2550b0; color: var(--cream); }
+#extras button.on { background: var(--lamp); color: var(--ink); }
 #pedals svg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; transform: rotate(-90deg); pointer-events: none; }
 #pedals circle { fill: none; stroke: #ffffff30; stroke-width: 8; }
 #glow { stroke: var(--lamp); stroke-dasharray: 0 100; }
 [data-lefty='1'] #steer { left: auto; right: 0; } [data-lefty='1'] #steer div { left: auto; right: calc(var(--r) + 8px); }
+[data-lefty='1'] #extras { left: auto; right: calc(var(--r) + 8px); }
 [data-lefty='1'] #pedals { right: auto; left: var(--l); }
 
 .panel { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; justify-content: center; align-items: flex-start; gap: 14px; padding: var(--t) calc(var(--r) + 12px) var(--b) calc(var(--l) + 28px); overflow: auto; touch-action: pan-y; }
@@ -73,6 +80,7 @@ body:not([data-state=load]) #loading { display: none; }
 @media (max-width: 520px) {
   #menu { background: linear-gradient(#2f2550d9, #2f255066 60%, #2f2550b0); } #map { width: 92px; height: 92px; } #pause { right: var(--r); top: calc(var(--t) + 100px); }
   #cash b { font-size: 24px; } #clock { font-size: 36px; } #fare { top: calc(var(--t) + 156px); width: 88vw; } #combo { top: calc(var(--t) + 56px); }
-  #steer div { width: 140px; height: 76px; padding: 0 12px; } #steer i { width: 48px; height: 48px; } #pedals { width: 190px; } #pedals [data-pedal=drift] { right: 96px; } #hint { padding: 0 12px; bottom: 215px; }
+  #steer div { width: 140px; height: 76px; padding: 0 12px; } #steer i { width: 48px; height: 48px; } #pedals { width: 176px; height: 250px; } #pedals .gas { height: 140px; width: 82px; } #pedals [data-pedal=brake] { right: 92px; width: 82px; } #pedals [data-pedal=drift], [data-autogas='1'] #pedals [data-pedal=drift] { right: 0; bottom: 150px; } #pedals .boost, [data-autogas='1'] #pedals .boost { right: 92px; bottom: 114px; }
+  #extras { bottom: calc(var(--b) + 100px); } #extras button { padding: 0 10px; } #hint { padding: 0 12px; bottom: 262px; }
 }
 @media (max-height: 420px) and (min-width: 521px) { .panel { gap: 10px; } .how { font-size: 14px; } #map { width: 104px; height: 104px; } #pause { right: calc(var(--r) + 114px); } #clock { font-size: 38px; } #fare { top: calc(var(--t) + 42px); } }

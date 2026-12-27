@@ -91,7 +91,7 @@ export function createTraffic(scene, count = 54, walkers = 70) {
     const [x, z] = [[t, 11], [S - 11, t], [S - t, S - 11], [11, S - t]][e];
     p.x = x0 + x + p.ox; p.z = z0 + z + p.oz;
     const dx = p.x - cab.x, dz = p.z - cab.z, d = Math.hypot(dx, dz), v = Math.hypot(cab.vx, cab.vz);
-    if (p.hop <= 0 && v > 6 && d < 4 + v * 0.16 && dx * cab.vx + dz * cab.vz > 0) {
+    if (p.hop <= 0 && v > (cab.honk ? 1 : 6) && d < (cab.honk ? 16 : 4 + v * 0.16) && dx * cab.vx + dz * cab.vz > 0) {
       const side = Math.sign(dx * cab.vz - dz * cab.vx) || 1;   // whichever side is already closer
       p.dx = side * cab.vz / v * 9; p.dz = -side * cab.vx / v * 9; p.hop = 0.6; if (d < 7) on('dodge');
     }

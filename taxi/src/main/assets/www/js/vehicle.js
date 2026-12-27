@@ -12,7 +12,8 @@ export function createCab(x = 0, z = 0, heading = 0) {
 }
 
 /**
- * Advances the cab by dt. `input` = { steer: -1..1 (right positive), gas, brake, drift, boost }.
+ * Advances the cab by dt. `input` = { steer: -1..1 (right positive),
+ * gas: 0..1, brake: 0..1 (reverses once stopped), drift, boost }.
  * Events are reported through `on(type, value)`: 'land' (air seconds), 'hit' (impact speed).
  */
 export function stepCab(c, input, dt, city, on = () => {}) {
@@ -25,9 +26,10 @@ export function stepCab(c, input, dt, city, on = () => {}) {
   if (c.boosting) c.glow = Math.max(0, c.glow - dt * 0.32);
 
   if (c.grounded) {
-    const top = c.boosting ? BOOST_MAX : MAX;
-    if (input.brake) f = f > 0 ? Math.max(0, f - 42 * dt) : Math.max(-9, f - 14 * dt);
-    else if (input.gas || c.boosting) f += (f < top ? (c.boosting ? 34 : 19) * (1 - (f / top) ** 2 * 0.85) : -10) * dt;
+    const gas = Number(input.gas) || 0, brake = Number(input.brake) || 0;
+    const top = c.boosting ? BOOST_MAX : MAX * gas;   // part throttle holds a part speed
+    if (brake) f = f > 0 ? Math.max(0, f - 42 * brake * dt) : Math.max(-12 * brake, f - 16 * dt);
+    else if (gas || c.boosting) f += (f < 0 ? 30 : f < top ? (c.boosting ? 34 : 9 + 10 * gas) * (1 - (f / top) ** 2 * 0.85) : -10) * dt;
     else f -= Math.sign(f) * Math.min(Math.abs(f), 7 * dt);
     const slope = (heightAt(c.x + fx, c.z + fz) - heightAt(c.x - fx, c.z - fz)) / 2;
     if (Math.abs(f) > 1 || Math.abs(slope) > 0.3) f -= clamp(slope, -0.4, 0.4) * 9 * dt;

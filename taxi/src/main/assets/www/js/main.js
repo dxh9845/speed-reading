@@ -14,15 +14,19 @@ const buzz = ms => { try { if (opt.haptics) navigator.vibrate?.(ms); } catch { /
 
 // ---- saved options ---------------------------------------------------------
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('lantern.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('lantern.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
-const opt = { autogas: true, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
+const opt = { autoGas: false, steering: 1, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
 let best = store.get('best') || 0;
-const OPTIONS = [['autogas', 'Auto gas'], ['music', 'Music'], ['sfx', 'Sound'], ['haptics', 'Vibration'], ['lefty', 'Swap sides'], ['high', 'Shadows']];
+const OPTIONS = [['autoGas', 'Auto gas'], ['music', 'Music'], ['sfx', 'Sound'], ['haptics', 'Vibration'], ['lefty', 'Swap sides'], ['high', 'Shadows']];
+function steeringButton() {
+  const b = document.createElement('button'); b.textContent = `Steering: ${['gentle', 'normal', 'quick'][opt.steering]}`;
+  b.onclick = () => { opt.steering = (opt.steering + 1) % 3; store.set('options', opt); applyOptions(); }; return b;
+}
 function applyOptions() {
-  body.dataset.autogas = +opt.autogas; body.dataset.lefty = +opt.lefty; setVolumes(opt);
+  body.dataset.autogas = +opt.autoGas; input.sensitivity = [0.7, 1, 1.45][opt.steering]; body.dataset.lefty = +opt.lefty; setVolumes(opt);
   document.querySelectorAll('.opts').forEach(d => d.replaceChildren(...OPTIONS.map(([k, label]) => {
     const b = document.createElement('button'); b.textContent = `${label}: ${opt[k] ? 'on' : 'off'}`;
     b.onclick = () => { opt[k] = !opt[k]; store.set('options', opt); applyOptions(); }; return b;
-  })));
+  }), steeringButton()));
   if (sun && sun.castShadow !== opt.high) { sun.castShadow = opt.high; renderer.shadowMap.needsUpdate = true; }
 }
 
@@ -129,12 +133,13 @@ function crash(v) {
 }
 function step(dt) {
   time += dt;
-  const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autogas), cmd = locked ? { steer: 0, gas: false, brake: false } : raw, was = cab.boosting;
+  const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autoGas), cmd = locked ? { steer: 0, gas: false, brake: false } : raw, was = cab.boosting;
   // While stopping for someone, brake should hold the cab, not reverse out of the ring.
   const inRing = target && Math.hypot(target.x - cab.x, target.z - cab.z) < 7;
   if (cmd.brake && inRing && cab.speed <= 0.5) { cab.vx *= 0.8; cab.vz *= 0.8; cmd.brake = false; cmd.gas = false; }
   if (locked) { cab.vx *= Math.exp(-14 * dt); cab.vz *= Math.exp(-14 * dt); }
   if (G.mode === 'free') cab.glow = Math.min(1, cab.glow + dt * 0.05);
+  if (raw.horn && !cab.honk) play('horn'); cab.honk = !!raw.horn; lookBack = !!raw.look; throttle = cmd.gas;
   stepCab(cab, cmd, dt, city, (e, v) => {
     if (e === 'hit') crash(v);
     else { play('land'); buzz(25); shake = Math.max(shake, 0.25); for (let i = 0; i < 6; i++) puff(cab.x, cab.y + 0.2, cab.z, (Math.random() - 0.5) * 9, 1, (Math.random() - 0.5) * 9, 0.6, 0.5, '#c9aeb0'); if (v > 0.55) stunt(v > 1.1 ? 'Sky high!' : 'Air time', Math.round(v * 4)); }
@@ -157,7 +162,7 @@ function step(dt) {
       const g = heightAt(c.x, c.z) + 0.6; if (c.y < g) { c.y = g; c.vy = Math.abs(c.vy) * 0.4; c.vx *= 0.7; c.vz *= 0.7; }
     }
   }
-  if (cab.grounded && (cab.slip > 0.16 || (cmd.brake && cab.speed > 9))) {
+  if (cab.grounded && (cab.slip > 0.16 || (cmd.brake > 0.5 && cab.speed > 9))) {
     for (const k of [0, 1]) { const o = k ? 0.95 : -0.95, x = cab.x - Math.sin(cab.heading) * 1.35 - Math.cos(cab.heading) * o, z = cab.z - Math.cos(cab.heading) * 1.35 + Math.sin(cab.heading) * o; skid(k, x, z); if (Math.random() < dt * 26) puff(x, cab.y + 0.3, z, 0, 1.5, 0, 0.55, 0.6, '#d8c4d4'); }
   } else lastSkid[0] = lastSkid[1] = null;
   if (cab.boosting && Math.random() < dt * 70) puff(cab.x - Math.sin(cab.heading) * 2.4, cab.y + 0.6, cab.z - Math.cos(cab.heading) * 2.4, -cab.vx * 0.1, 1, -cab.vz * 0.1, 0.4, 0.35, pick(['#ffc46b', '#ff8a5c', '#fff2c0']));
@@ -170,7 +175,7 @@ function clocks(dt) {
   if (G.clock < 10 && Math.ceil(G.clock) !== G.tick) { G.tick = Math.ceil(G.clock); if (G.tick) play('tick'); }
   if (G.clock <= 0) { G.end += dt; if (G.end > 0.4) finish(); }
 }
-let target = null;
+let target = null, lookBack = false, throttle = 0;
 function passengers(dt) {
   if (G.board > 0) { if ((G.board -= dt) <= 0) G.board = 0; return; }
   const slow = Math.abs(cab.speed) < 4.5 && cab.grounded, near = s => Math.hypot(s.x - cab.x, s.z - cab.z);
@@ -227,7 +232,7 @@ function drawCamera(dt) {
   let diff = cab.heading - camHead; if (v > 8 && cab.speed > 0) diff = Math.atan2(cab.vx, cab.vz) - camHead;
   diff = Math.atan2(Math.sin(diff), Math.cos(diff)); if (!camPos) { camHead = cab.heading; diff = 0; }
   camHead += diff * Math.min(1, dt * 5.5);
-  const sx = Math.sin(camHead), sz = Math.cos(camHead); let r = back;
+  const view = camHead + (lookBack ? Math.PI : 0), sx = Math.sin(view), sz = Math.cos(view); let r = back;
   for (let q = 2; q <= back; q += 0.6) if (inBuilding(city, cab.x - sx * q, cab.y + 3, cab.z - sz * q)) { r = Math.max(2.5, q - 0.6); break; }
   const x = cab.x - sx * r, z = cab.z - sz * r, y = Math.max(cab.y + 4.1 + (back - r) * 0.25, heightAt(x, z) + 2.2);
   if (!camPos) camPos = new T.Vector3(x, y, z); camPos.x = x; camPos.z = z; camPos.y += (y - camPos.y) * Math.min(1, dt * 9);
@@ -288,7 +293,7 @@ function drawHud(dt) {
   put('#cash b', `$${G.cash}`); put('#clock', G.mode === 'free' ? '∞' : String(Math.ceil(G.clock))); $('#clock').classList.toggle('low', G.mode === 'shift' && G.clock < 10);
   $('#glow').style.strokeDasharray = `${cab.glow * 100} 100`; $('#combo').hidden = combo.count < 2; put('#combo', `Combo ${combo.count}, tips ×${combo.mult}`);
   if (G.ride) { put('#fare em', G.mode === 'free' ? '' : String(Math.ceil(G.ride.left))); $('#fare .bar i').style.transform = `scaleX(${G.ride.left / G.ride.wait})`; $('#fare .bar i').style.background = G.ride.left / G.ride.wait > 0.3 ? '#3fe0c5' : '#ff6b57'; }
-  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : 'Hold Brake to stop in a glowing ring and pick someone up');
+  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : 'Press Gas to drive, higher on the pedal for more. Brake inside a glowing ring to pick someone up');
   if (G.ride && !shown.ride) { hintFor = 6; } shown.ride = !!G.ride;
   const g = mapCtx; g.clearRect(0, 0, 264, 264); g.drawImage(mapBase, 0, 0);
   if (G.ride) {
@@ -316,7 +321,7 @@ function frame(now) {
   if (state === 'play') { adapt(dt); acc += dt; while (acc >= H && state === 'play') { step(H); acc -= H; } }
   else if (state === 'menu') { time += dt; traffic.step(Math.min(dt, 0.05), { x: 999, z: 999, vx: 0, vz: 0 }, () => {}); }
   traffic.draw(time); drawCab(dt); drawCamera(dt); drawMarkers(); drawTrail(dt); drawBits(dt); sky.position.copy(camera.position);
-  if (state === 'play') { drawHud(dt); engineSound(cab.speed, !G.board, cab.grounded ? cab.slip * 0.4 : 0, cab.boosting, true); }
+  if (state === 'play') { drawHud(dt); engineSound(cab.speed, throttle, cab.grounded ? cab.slip * 0.4 : 0, cab.boosting, true); }
   renderer.render(scene, camera);
 }
 
