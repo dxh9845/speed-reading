@@ -1,4 +1,4 @@
-// Moving things: the cab, traffic, townsfolk.
+// Moving things: the cab and traffic.
 import * as T from '../vendor/three.min.js';
 import { Builder } from './scenery.js';
 
@@ -41,10 +41,4 @@ export function trafficGeometries() {
   const milk = new Builder(); milk.box(0, 0.7, 0, 1.9, 0.6, 4.2, '#ffffff'); milk.box(0, 1.5, 1.2, 1.8, 1.1, 1.3, '#ffffff'); milk.box(0, 1.65, 1.87, 1.5, 0.6, 0.05, '#3a3358');
   for (let i = 0; i < 3; i++) milk.cyl(0, 1.4, -1.5 + i * 0.9, 0.42, 1.7, '#e8e8f0', 0.42, 8, 0, 0, Math.PI / 2); wheels(milk, 1.3); lights(milk, 2.1);
   return [hatch, van, milk].map(b => b.geometry());
-}
-
-export function personGeometry() {
-  const b = new Builder();
-  b.cyl(0, 0.75, 0, 0.42, 1.5, '#ffffff', 0.26, 8); b.ball(0, 1.8, 0, 0.36, '#ffd9b8'); b.cyl(0, 2.12, 0, 0.42, 0.12, '#4a3a5f', 0.42, 8); b.cyl(0, 2.3, 0, 0.26, 0.35, '#4a3a5f', 0.22, 8);
-  return b.geometry();
 }

@@ -4,7 +4,8 @@ import { N, S, ROAD, WALK, HALF, node, baseHeight, ramps, rng } from './citymap.
 
 /** Collects coloured primitives and bakes them into one geometry. */
 export class Builder {
-  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; }
+  /** `low` builds coarser round shapes, for small or distant things. */
+  constructor(low = false) { this.low = low; this.p = []; this.n = []; this.c = []; this.u = []; }
   add(geo, m, color) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const P = g.attributes.position, Q = g.attributes.normal, U = g.attributes.uv;
@@ -23,9 +24,9 @@ export class Builder {
   }
   box(x, y, z, w, h, d, color, ry = 0, rx = 0, rz = 0) { return this.put(BOX, x, y, z, w, h, d, color, rx, ry, rz); }
   cyl(x, y, z, r, h, color, r2 = r, seg = 10, rx = 0, ry = 0, rz = 0) {
-    return this.put(new T.CylinderGeometry(r2, r, h, seg), x, y, z, 1, 1, 1, color, rx, ry, rz);
+    return this.put(new T.CylinderGeometry(r2, r, h, this.low ? Math.min(seg, 6) : seg), x, y, z, 1, 1, 1, color, rx, ry, rz);
   }
-  ball(x, y, z, r, color, sy = 1, detail = 1) { return this.put(new T.IcosahedronGeometry(1, detail), x, y, z, r, r * sy, r, color); }
+  ball(x, y, z, r, color, sy = 1, detail = 1) { return this.put(new T.IcosahedronGeometry(1, this.low ? 0 : detail), x, y, z, r, r * sy, r, color); }
   quad(a, b, c, d, color, uv) {
     const e1 = new T.Vector3().subVectors(b, a), e2 = new T.Vector3().subVectors(d, a);
     const n = e1.cross(e2).normalize(), k = new T.Color(color), q = [a, b, c, a, c, d], w = [0, 1, 2, 0, 2, 3];

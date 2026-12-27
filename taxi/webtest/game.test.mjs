@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 const js = '../src/main/assets/www/js/';
 const map = await import(js + 'citymap.js'), car = await import(js + 'vehicle.js'), rules = await import(js + 'rules.js');
+const people = await import(js + 'people.js');
 const { N, S, node, HALF } = map, city = map.buildCity();
 const drive = (c, input, seconds, on) => { for (let t = 0; t < seconds; t += 1 / 120) car.stepCab(c, input, 1 / 120, city, on); return c; };
 const straight = { steer: 0, gas: true };
@@ -64,4 +65,11 @@ test('the cab never escapes town or enters a building', () => {
 test('combos multiply, expire and reset', () => {
   const c = rules.createCombo(); for (let i = 0; i < 6; i++) c.add(); assert.equal(c.mult, 3); c.tick(5); assert.equal(c.count, 0);
   assert.ok(rules.dropBonus(9, 10).tip > rules.dropBonus(1, 10).tip); assert.ok(rules.pickupTime(300, 20) < rules.pickupTime(300, 0));
+});
+test('passengers are varied, and those waiting together never share a role', () => {
+  const R = map.rng(4), all = Array.from({ length: 400 }, () => people.inventPerson(R));
+  assert.ok(new Set(all.map(p => p.name)).size > 330); assert.ok(new Set(all.map(p => p.bit)).size > 60);
+  assert.ok(new Set(all.map(p => JSON.stringify(p.look))).size === 400);
+  const group = []; while (group.length < 14) group.push(people.inventPerson(R, group));
+  assert.equal(new Set(group.map(p => p.role)).size, 14);
 });

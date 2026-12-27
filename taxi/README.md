@@ -48,7 +48,9 @@ work on it in a desktop browser, serve that folder
 | --- | --- |
 | `citymap.js` | Hills, block plan, colliders, routing (pure logic) |
 | `vehicle.js` | Cab handling (pure logic): speed, grip and gravity live here |
-| `rules.js` | Money, clocks, ranks, passengers (pure logic): balance lives here |
+| `rules.js` | Money, clocks, ranks (pure logic): balance lives here |
+| `people.js` | Invents passengers: name, story and matching look (pure logic) |
+| `figure.js` | Builds each person's mesh from that look |
 | `scenery.js`, `models.js` | Meshes, all generated in code and merged into few draw calls |
 | `traffic.js` | Cars and pedestrians |
 | `audio.js` | Synthesised effects and music |

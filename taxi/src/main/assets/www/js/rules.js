@@ -1,4 +1,4 @@
-// Money, clocks and passengers.
+// Money, clocks and ranks.
 export const START_CLOCK = 60;
 export const CLASSES = [
   { id: 'short', max: 230, color: '#3fe0c5', label: 'Short hop' },
@@ -35,19 +35,4 @@ export function createCombo() {
   };
 }
 
-export const PASSENGERS = [
-  { name: 'Odile', bit: 'a beekeeper, bees included', color: '#f4a259' },
-  { name: 'Bram', bit: 'late, with a tuba', color: '#5b8e7d' },
-  { name: 'Zuzu', bit: 'guarding a wedding cake', color: '#f78fb3' },
-  { name: 'Prof. Quill', bit: 'forgot where the lecture is', color: '#778beb' },
-  { name: 'Ines', bit: 'racing her twin sister', color: '#e15f41' },
-  { name: 'Old Tam', bit: 'has not blinked since noon', color: '#c8d6e5' },
-  { name: 'Mirko', bit: 'carrying one very large fish', color: '#3dc1d3' },
-  { name: 'Dot & Dash', bit: 'two kids, one trench coat', color: '#cf9b5f' },
-  { name: 'Fenna', bit: 'opening night, wrong shoes', color: '#b56bd6' },
-  { name: 'Captain Roe', bit: 'seasick on land', color: '#4b7bec' },
-  { name: 'Lux', bit: 'the goose is a colleague', color: '#f6e58d' },
-  { name: 'Halvard', bit: 'the soup must not spill', color: '#a3cb38' },
-];
-export const HAPPY = ['Again! Again!', 'My hat is still on!', 'Keep the change.', 'I saw my whole life. Lovely.', 'Best commute in years.'];
 export const SAD = ['I will walk, thanks.', 'My watch says no.', 'Letting me out here is fine.'];

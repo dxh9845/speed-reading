@@ -1,16 +1,19 @@
 // Cars that mostly obey the rules, and pedestrians with excellent reflexes.
 import * as T from '../vendor/three.min.js';
 import { N, S, ROAD, LANE, HALF, node, heightAt, baseHeight, rng } from './citymap.js';
-import { trafficGeometries, personGeometry, vertexLambert } from './models.js';
+import { trafficGeometries, vertexLambert } from './models.js';
+import { inventWalker } from './people.js';
+import { figureGeometry } from './figure.js';
 
 const DIR = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // +z, +x, -z, -x as [dx, dz]
 const COLORS = ['#7fb7d6', '#f2d3b1', '#9ad1a8', '#d98ab0', '#b9a3e3', '#f0a070', '#e8e4f0', '#6f86c9'];
-const M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), ONE = new T.Vector3(1, 1, 1), E = new T.Euler();
+const HP = Math.PI / 2, M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), ONE = new T.Vector3(1, 1, 1), SIZE = new T.Vector3(), E = new T.Euler();
 
 export function createTraffic(scene, count = 54, walkers = 70) {
   const R = rng(77), geos = trafficGeometries(), cars = [], people = [];
   const meshes = geos.map(g => { const m = new T.InstancedMesh(g, vertexLambert(), count); m.count = 0; m.frustumCulled = false; scene.add(m); return m; });
-  const crowd = new T.InstancedMesh(personGeometry(), vertexLambert(), walkers); crowd.frustumCulled = false; scene.add(crowd);
+  // A dozen different walkers each launch, a few of each.
+  const KINDS = 12, crowd = Array.from({ length: KINDS }, () => { const l = inventWalker(), m = new T.InstancedMesh(figureGeometry(l, false).body, vertexLambert(), Math.ceil(walkers / KINDS)); m.size = l.height; m.frustumCulled = false; scene.add(m); return m; });
 
   const inside = (i, j) => i >= 0 && j >= 0 && i < N && j < N;
   const exits = (i, j, d) => [d, (d + 1) % 4, (d + 3) % 4].filter(k => inside(i + DIR[k][0], j + DIR[k][1]));
@@ -82,13 +85,13 @@ export function createTraffic(scene, count = 54, walkers = 70) {
 
   for (let k = 0; k < walkers; k++) {
     const i = Math.floor(R() * (N - 1)), j = Math.floor(R() * (N - 1));
-    people.push({ i, j, s: R() * 4, v: (R() < 0.5 ? -1 : 1) * (1 + R()) / (S - 22), hop: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 });
-    crowd.setColorAt(k, new T.Color(COLORS[k % COLORS.length]));
+    people.push({ i, j, s: R() * 4, v: (R() < 0.5 ? -1 : 1) * (1 + R()) / (S - 22), hop: 0, face: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 });
   }
   function stepPerson(p, dt, cab, on) {
     p.s = (p.s + p.v * dt + 4) % 4;
     const e = Math.floor(p.s), t = (p.s - e) * (S - 22) + 11, x0 = node(p.i), z0 = node(p.j);
     const [x, z] = [[t, 11], [S - 11, t], [S - t, S - 11], [11, S - t]][e];
+    p.face = [HP, 0, -HP, Math.PI][e] + (p.v < 0 ? Math.PI : 0);
     p.x = x0 + x + p.ox; p.z = z0 + z + p.oz;
     const dx = p.x - cab.x, dz = p.z - cab.z, d = Math.hypot(dx, dz), v = Math.hypot(cab.vx, cab.vz);
     if (p.hop <= 0 && v > (cab.honk ? 1 : 6) && d < (cab.honk ? 16 : 4 + v * 0.16) && dx * cab.vx + dz * cab.vz > 0) {
@@ -107,10 +110,10 @@ export function createTraffic(scene, count = 54, walkers = 70) {
     }
     people.forEach((p, k) => {
       const up = p.hop > 0 ? Math.sin((0.6 - p.hop) / 0.6 * Math.PI) * 1.8 : Math.abs(Math.sin(time * 7 + k)) * 0.12;
-      Q.setFromEuler(E.set(p.hop > 0 ? 0.7 : 0, k, 0, 'YXZ'));
-      crowd.setMatrixAt(k, M.compose(P.set(p.x, heightAt(p.x, p.z) + up, p.z), Q, ONE));
+      Q.setFromEuler(E.set(p.hop > 0 ? 0.7 : 0, p.face, p.hop > 0 ? 0 : Math.sin(time * 7 + k) * 0.06, 'YXZ'));
+      const m = crowd[k % KINDS]; m.setMatrixAt(Math.floor(k / KINDS), M.compose(P.set(p.x, heightAt(p.x, p.z) + up, p.z), Q, SIZE.setScalar(m.size * 1.05)));
     });
-    for (const m of [...meshes, crowd]) m.instanceMatrix.needsUpdate = true;
+    for (const m of [...meshes, ...crowd]) m.instanceMatrix.needsUpdate = true;
   };
 
   return {

@@ -19,13 +19,12 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #map { position: absolute; right: var(--r); top: var(--t); width: 124px; height: 124px; border-radius: 16px; }
 #pause { position: absolute; right: calc(var(--r) + 134px); top: var(--t); width: 48px; padding: 0; display: flex; gap: 6px; align-items: center; justify-content: center; background: #2f2550b0; }
 #pause i { width: 6px; height: 18px; background: var(--cream); border-radius: 2px; }
-#fare { position: absolute; left: 50%; top: calc(var(--t) + 52px); transform: translateX(-50%); display: grid; grid-template-columns: 40px 1fr auto; gap: 2px 10px; align-items: center; width: min(330px, 62vw); padding: 8px 12px; background: #2f2550d9; border-radius: 14px; text-shadow: none; }
+#fare { position: absolute; left: 50%; top: calc(var(--t) + 52px); transform: translateX(-50%); display: grid; grid-template-columns: 56px 1fr auto; gap: 2px 10px; align-items: center; width: min(360px, 62vw); padding: 8px 12px; background: #2f2550d9; border-radius: 14px; text-shadow: none; }
 #fare b, #fare span { display: block; line-height: 1.15; }
 #fare b { font: 400 16px/1.15 Bungee; color: var(--lamp); }
 #fare span { font-size: 14px; }
 #fare em { font: 400 24px/1 Bungee; }
-.face { width: 40px; height: 40px; border-radius: 50%; position: relative; }
-.face::before { content: ''; position: absolute; top: 9px; right: 6px; bottom: 3px; left: 6px; border-radius: 50%; background: radial-gradient(circle at 32% 45%, #2f2550 0 2.4px, #0000 3px), radial-gradient(circle at 68% 45%, #2f2550 0 2.4px, #0000 3px), #ffd9b8; }
+.face { width: 56px; height: 56px; border-radius: 14px; }
 .bar { grid-column: 1/-1; height: 6px; border-radius: 3px; background: #ffffff26; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--teal); transform-origin: left; }
 #pops { position: absolute; left: 0; right: 0; top: 44%; text-align: center; pointer-events: none; }

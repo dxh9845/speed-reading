@@ -3,7 +3,9 @@ import { buildCity, heightAt, baseHeight, route, randomStop, inBuilding, node, N
 import { createCab, stepCab } from './vehicle.js';
 import * as rules from './rules.js';
 import { buildScenery } from './scenery.js';
-import { cabModel, personGeometry, vertexLambert } from './models.js';
+import { cabModel, vertexLambert } from './models.js';
+import { inventPerson } from './people.js';
+import { createFigure } from './figure.js';
 import { createTraffic } from './traffic.js';
 import { createInput } from './input.js';
 import { startAudio, setVolumes, suspendAudio, resumeAudio, engineSound, play } from './audio.js';
@@ -60,7 +62,29 @@ const shadow = new T.Mesh(new T.CircleGeometry(1, 18).rotateX(-Math.PI / 2), fla
 const WAITING = 14;
 const rings = instanced(new T.RingGeometry(5.2, 6.2, 28).rotateX(-Math.PI / 2), flat('#fff', { opacity: 0.9, side: T.DoubleSide }), WAITING + 1);
 const columns = instanced(new T.CylinderGeometry(5.7, 5.7, 1, 20, 1, true).translate(0, 0.5, 0), flat('#fff', { opacity: 0.2, side: T.DoubleSide, blending: T.AdditiveBlending, fog: false }), WAITING + 1);
-const hailers = instanced(personGeometry(), vertexLambert(), WAITING + 1);
+
+// Every waiting passenger is a one-off mesh, built when they turn up.
+const skinMat = vertexLambert(), figures = new Map();
+function drawPeople() {
+  const here = (G?.ride ? [] : G?.fares || []).map(f => [f.who, f.stop]);
+  if (G?.leaving && time < G.leaving.until) here.push([G.leaving.who, G.leaving.stop]);
+  const keep = new Set(here.map(h => h[0])); (G?.fares || []).forEach(f => keep.add(f.who));
+  for (const [who, f] of figures) { f.group.visible = false; if (!keep.has(who)) { scene.remove(f.group); f.dispose(); figures.delete(who); } }
+  for (const [who, s] of here) {
+    let f = figures.get(who); if (!f) { figures.set(who, f = createFigure(who.look, skinMat)); scene.add(f.group); }
+    f.group.visible = true; f.group.rotation.y = Math.atan2(cab.x - s.wx, cab.z - s.wz); f.group.position.set(s.wx, baseHeight(s.wx, s.wz) + f.pose(time), s.wz);
+  }
+}
+/** Photographs the passenger for the fare card, using the game's own renderer. */
+const studio = new T.Scene(), lens = new T.PerspectiveCamera(30, 1, 0.1, 30); studio.add(new T.HemisphereLight('#ffffff', '#a58fc0', 3.2));
+{ const key = new T.DirectionalLight('#ffe0b8', 2.2); key.position.set(2, 3, 4); studio.add(key); }
+function portrait(who) {
+  const f = createFigure(who.look, skinMat), px = 128 / scale, c = $('#fare .face'), g = c.getContext('2d'), k = f.group.scale.x;
+  f.pose(0); f.group.rotation.y = 0.25; studio.add(f.group); lens.position.set(0, 2.2 * k, 5 * k * 0.75); lens.lookAt(0, 2.02 * k, 0);
+  renderer.setViewport(0, 0, px, px); renderer.setClearColor(who.look.accent, 1); renderer.render(studio, lens);
+  g.drawImage(renderer.domElement, 0, renderer.domElement.height - 128, 128, 128, 0, 0, 128, 128);
+  renderer.setViewport(0, 0, innerWidth, innerHeight); studio.remove(f.group); f.dispose();
+}
 const crateMesh = instanced(new T.BoxGeometry(1.2, 1.2, 1.2), new T.MeshLambertMaterial({ color: '#e0a060' }), city.crates.length);
 const TRAIL = 22;
 const arrow = (() => { // a chevron lying on the road, pointing +z
@@ -101,7 +125,7 @@ function newFare(taken = []) {
     if (tries < 60 && (taken.some(f => Math.hypot(f.stop.x - stop.x, f.stop.z - stop.z) < 50) || Math.hypot(stop.x - cab.x, stop.z - cab.z) < 30)) continue;
     const d = route(stop.x, stop.z, 0, goal.stop).length;
     if (d < 110) continue;
-    return { stop, goal, dist: d, cls: rules.classOf(d), who: pick(rules.PASSENGERS) };
+    return { stop, goal, dist: d, cls: rules.classOf(d), who: inventPerson(Math.random, taken.map(f => f.who)) };
   }
 }
 function reset(mode) {
@@ -189,7 +213,7 @@ function passengers(dt) {
       const wait = rules.patience(f.dist, G.done), add = rules.pickupTime(f.dist, G.done);
       G.ride = { ...f, wait, left: wait, tips: 0 }; G.clock += add; G.board = 0.7; G.path = null; target = f.goal.stop; play('pickup'); buzz(30);
       pop(G.mode === 'shift' ? `+${add}s` : 'All aboard', '#ffc46b', true); $('#fare').hidden = false;
-      $('#fare .face').style.background = f.who.color; $('#fare b').textContent = f.goal.name; $('#fare span').textContent = `${f.who.name}, ${f.who.bit}`;
+      portrait(f.who); $('#fare b').textContent = f.goal.name; $('#fare span').textContent = `${f.who.name}, ${f.who.bit}`;
     }
     return;
   }
@@ -199,7 +223,7 @@ function passengers(dt) {
   if (near(target) < 7.5 && slow) {
     const b = rules.dropBonus(r.left, r.wait), pay = Math.round(rules.farePrice(r.dist) * b.tip) + r.tips;
     G.cash += pay; G.tips += r.tips; G.done++; G.clock += b.time; G.ride = null; G.board = 0.7; $('#fare').hidden = true; play('drop'); buzz([30, 40, 60]);
-    pop(`${b.word} $${pay}`, '#ffc46b', true); pop(pick(rules.HAPPY)); burst(cab.x, cab.y + 2.5, cab.z, 26, ['#ff6b57', '#3fe0c5', '#ffd98a', '#f78fb3'], 8, 0.24);
+    pop(`${b.word} $${pay}`, '#ffc46b', true); pop(r.who.bye); G.leaving = { who: r.who, stop: target, until: time + 5 }; burst(cab.x, cab.y + 2.5, cab.z, 26, ['#ff6b57', '#3fe0c5', '#ffd98a', '#f78fb3'], 8, 0.24);
   }
 }
 function finish() {
@@ -248,12 +272,11 @@ function drawMarkers() {
   const busy = !!G?.ride, list = busy ? [] : G?.fares || [];
   for (let i = 0; i <= WAITING; i++) {
     const f = i < WAITING ? list[i] : null, s = f ? f.stop : i === WAITING && busy ? G.ride.goal.stop : null;
-    if (!s) { for (const m of [rings, columns, hailers]) place(m, i, 0, -90, 0, 0.001); continue; }
+    if (!s) { for (const m of [rings, columns]) place(m, i, 0, -90, 0, 0.001); continue; }
     const y = heightAt(s.x, s.z), pulse = 1 + Math.sin(time * 4 + i) * 0.05; C.set(f ? f.cls.color : '#ffc46b');
-    place(rings, i, s.x, y + 0.35, s.z, pulse); place(columns, i, s.x, y, s.z, pulse, f ? 14 : 60, pulse); rings.setColorAt(i, C); columns.setColorAt(i, C); hailers.setColorAt(i, C.set(f ? f.who.color : '#fff'));
-    if (f) place(hailers, i, s.wx, baseHeight(s.wx, s.wz) + Math.abs(Math.sin(time * 6 + i)) * 0.7, s.wz, 1.35, 1.35, 1.35, Math.atan2(cab.x - s.wx, cab.z - s.wz)); else place(hailers, i, 0, -90, 0, 0.001);
+    place(rings, i, s.x, y + 0.35, s.z, pulse); place(columns, i, s.x, y, s.z, pulse, f ? 14 : 60, pulse); rings.setColorAt(i, C); columns.setColorAt(i, C);
   }
-  for (const m of [rings, columns, hailers]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+  for (const m of [rings, columns]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
 }
 function drawTrail(dt) {
   let k = 0;
@@ -321,7 +344,7 @@ function frame(now) {
   if (state === 'paused' || state === 'load') return;
   if (state === 'play') { adapt(dt); acc += dt; while (acc >= H && state === 'play') { step(H); acc -= H; } }
   else if (state === 'menu') { time += dt; traffic.step(Math.min(dt, 0.05), { x: 999, z: 999, vx: 0, vz: 0 }, () => {}); }
-  traffic.draw(time); drawCab(dt); drawCamera(dt); drawMarkers(); drawTrail(dt); drawBits(dt); sky.position.copy(camera.position);
+  traffic.draw(time); drawCab(dt); drawCamera(dt); drawMarkers(); drawPeople(); drawTrail(dt); drawBits(dt); sky.position.copy(camera.position);
   if (state === 'play') { drawHud(dt); engineSound(cab.speed, throttle, cab.grounded ? cab.slip * 0.4 : 0, cab.boosting, true); }
   renderer.render(scene, camera);
 }
