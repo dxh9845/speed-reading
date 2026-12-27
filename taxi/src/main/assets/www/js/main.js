@@ -1,0 +1,337 @@
+import * as T from '../vendor/three.min.js';
+import { buildCity, heightAt, baseHeight, route, randomStop, inBuilding, node, N, S, HALF, WALK, ROAD } from './citymap.js';
+import { createCab, stepCab } from './vehicle.js';
+import * as rules from './rules.js';
+import { buildScenery } from './scenery.js';
+import { cabModel, personGeometry, vertexLambert } from './models.js';
+import { createTraffic } from './traffic.js';
+import { createInput } from './input.js';
+import { startAudio, setVolumes, suspendAudio, resumeAudio, engineSound, play } from './audio.js';
+
+const $ = s => document.querySelector(s), body = document.body;
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const buzz = ms => { try { if (opt.haptics) navigator.vibrate?.(ms); } catch { /* not supported */ } };
+
+// ---- saved options ---------------------------------------------------------
+const store = { get(k) { try { return JSON.parse(localStorage.getItem('lantern.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('lantern.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
+const opt = { autogas: true, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
+let best = store.get('best') || 0;
+const OPTIONS = [['autogas', 'Auto gas'], ['music', 'Music'], ['sfx', 'Sound'], ['haptics', 'Vibration'], ['lefty', 'Swap sides'], ['high', 'Shadows']];
+function applyOptions() {
+  body.dataset.autogas = +opt.autogas; body.dataset.lefty = +opt.lefty; setVolumes(opt);
+  document.querySelectorAll('.opts').forEach(d => d.replaceChildren(...OPTIONS.map(([k, label]) => {
+    const b = document.createElement('button'); b.textContent = `${label}: ${opt[k] ? 'on' : 'off'}`;
+    b.onclick = () => { opt[k] = !opt[k]; store.set('options', opt); applyOptions(); }; return b;
+  })));
+  if (sun && sun.castShadow !== opt.high) { sun.castShadow = opt.high; renderer.shadowMap.needsUpdate = true; }
+}
+
+// ---- scene -----------------------------------------------------------------
+let sun, renderer;
+try { await Promise.all([document.fonts.load('20px Bungee'), document.fonts.load('600 17px Barlow')]); } catch { /* fall back */ }
+try { renderer = new T.WebGLRenderer({ canvas: $('#view'), antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { $('#loading').textContent = 'This device could not start 3D graphics (WebGL 2 is needed). Updating Android System WebView may help.'; throw e; }
+const scene = new T.Scene(), camera = new T.PerspectiveCamera(62, 1, 0.5, 1800);
+scene.fog = new T.Fog('#e08a86', 110, 640);
+scene.add(new T.HemisphereLight('#b9a4e8', '#7a5a70', 2.1));
+sun = new T.DirectionalLight('#ffc08a', 2.9);
+sun.position.set(-260, 210, 140); sun.castShadow = opt.high;
+Object.assign(sun.shadow.camera, { left: -330, right: 330, top: 250, bottom: -250, near: 10, far: 760 });
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0012; sun.shadow.normalBias = 0.5; scene.add(sun);
+// The town never moves, so its shadows are rendered once and reused.
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+
+const city = buildCity(), { sky } = buildScenery(scene, city), traffic = createTraffic(scene), model = cabModel();
+scene.add(model.group);
+const input = createInput(document);
+
+const M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), SC = new T.Vector3(), E = new T.Euler(), C = new T.Color();
+const flat = (color, o = {}) => new T.MeshBasicMaterial({ color, transparent: true, depthWrite: false, ...o });
+const instanced = (geo, mat, n) => { const m = new T.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.instanceMatrix.setUsage(T.DynamicDrawUsage); for (let i = 0; i < n; i++) m.setColorAt(i, C.set('#fff')); scene.add(m); return m; };
+const place = (m, i, x, y, z, sx, sy = sx, sz = sx, ry = 0, rx = 0) => m.setMatrixAt(i, M.compose(P.set(x, y, z), Q.setFromEuler(E.set(rx, ry, 0, 'YXZ')), SC.set(sx, sy, sz)));
+
+const shadow = new T.Mesh(new T.CircleGeometry(1, 18).rotateX(-Math.PI / 2), flat('#1c1430', { opacity: 0.42 })); shadow.renderOrder = 1; scene.add(shadow);
+const WAITING = 14;
+const rings = instanced(new T.RingGeometry(5.2, 6.2, 28).rotateX(-Math.PI / 2), flat('#fff', { opacity: 0.9, side: T.DoubleSide }), WAITING + 1);
+const columns = instanced(new T.CylinderGeometry(5.7, 5.7, 1, 20, 1, true).translate(0, 0.5, 0), flat('#fff', { opacity: 0.2, side: T.DoubleSide, blending: T.AdditiveBlending, fog: false }), WAITING + 1);
+const hailers = instanced(personGeometry(), vertexLambert(), WAITING + 1);
+const crateMesh = instanced(new T.BoxGeometry(1.2, 1.2, 1.2), new T.MeshLambertMaterial({ color: '#e0a060' }), city.crates.length);
+const TRAIL = 22;
+const arrow = (() => { // a chevron lying on the road, pointing +z
+  const g = new T.BufferGeometry(), v = [[0, 1.3], [1.5, -0.3], [1.5, -1.3], [0, 0.3], [-1.5, -1.3], [-1.5, -0.3]], f = [0, 1, 3, 1, 2, 3, 0, 3, 5, 5, 3, 4];
+  g.setAttribute('position', new T.BufferAttribute(new Float32Array(f.flatMap(i => [v[i][0], 0, v[i][1]])), 3)); return g;
+})();
+const trail = instanced(arrow, flat('#ffd98a', { side: T.DoubleSide, opacity: 0.95, fog: false }), TRAIL);
+
+// Particles and skid marks are fixed-size pools.
+const PUFFS = 110, puffs = Array.from({ length: PUFFS }, () => ({ life: 0 })), puffMesh = instanced(new T.IcosahedronGeometry(1, 0), new T.MeshBasicMaterial(), PUFFS);
+let puffAt = 0;
+function puff(x, y, z, vx, vy, vz, size, life, color, grav = 0) {
+  const p = puffs[puffAt]; Object.assign(p, { x, y, z, vx, vy, vz, size, life, max: life, grav }); puffMesh.setColorAt(puffAt, C.set(color)); puffMesh.instanceColor.needsUpdate = true; puffAt = (puffAt + 1) % PUFFS;
+}
+const burst = (x, y, z, n, colors, power = 6, size = 0.3) => { for (let i = 0; i < n; i++) puff(x, y, z, (Math.random() - 0.5) * power * 2, Math.random() * power + 2, (Math.random() - 0.5) * power * 2, size, 0.5 + Math.random() * 0.6, pick(colors), 14); };
+const SKIDS = 260, skidPos = new Float32Array(SKIDS * 18), skidGeo = new T.BufferGeometry(); skidGeo.setAttribute('position', new T.BufferAttribute(skidPos, 3).setUsage(T.DynamicDrawUsage));
+const skids = new T.Mesh(skidGeo, flat('#1d1533', { opacity: 0.5, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); skids.frustumCulled = false; scene.add(skids);
+let skidAt = 0; const lastSkid = [null, null];
+function skid(k, x, z) {
+  const a = lastSkid[k]; if (!a) { lastSkid[k] = { x, z }; return; }
+  const dx = x - a.x, dz = z - a.z, d = Math.hypot(dx, dz); if (d < 0.7) return;
+  if (d < 4) {
+    const nx = dz / d * 0.16, nz = -dx / d * 0.16, v = [[a.x - nx, a.z - nz], [a.x + nx, a.z + nz], [x + nx, z + nz], [x - nx, z - nz]];
+    [0, 1, 2, 0, 2, 3].forEach((i, n) => skidPos.set([v[i][0], heightAt(...v[i]) + 0.09, v[i][1]], skidAt * 18 + n * 3)); skidAt = (skidAt + 1) % SKIDS; skidGeo.attributes.position.needsUpdate = true;
+  }
+  lastSkid[k] = { x, z };
+}
+
+// ---- game state ------------------------------------------------------------
+let state = 'load', cab = createCab(node(3), node(3) + 20, 0), time = 0, shake = 0, G;
+const combo = rules.createCombo();
+let crates = [];
+const setState = s => { state = body.dataset.state = s; input.clear(); if (s !== 'play') engineSound(0, 0, 0, 0, false); };
+
+function newFare(taken = []) {
+  for (let tries = 0; ; tries++) {
+    const stop = randomStop(Math.random), goal = pick(city.landmarks);
+    if (tries < 60 && (taken.some(f => Math.hypot(f.stop.x - stop.x, f.stop.z - stop.z) < 50) || Math.hypot(stop.x - cab.x, stop.z - cab.z) < 30)) continue;
+    const d = route(stop.x, stop.z, 0, goal.stop).length;
+    if (d < 110) continue;
+    return { stop, goal, dist: d, cls: rules.classOf(d), who: pick(rules.PASSENGERS) };
+  }
+}
+function reset(mode) {
+  // Start on a flat waterfront road, in lane.
+  cab = createCab(node(2) + 10, node(N - 1) + 4.5, Math.PI / 2);
+  G = { mode, clock: rules.START_CLOCK, cash: 0, done: 0, fares: [], ride: null, board: 0, path: null, pathT: 0, driftT: 0, airT: 0, bestCombo: 0, stunts: 0, tips: 0, tick: 0, end: 0 };
+  // Always leave one easy fare just up the road.
+  const first = newFare(); first.stop = { x: node(3) + 38, z: node(N - 1) + 5.5, axis: 'x', wx: node(3) + 38, wz: node(N - 1) + 11 };
+  first.dist = route(first.stop.x, first.stop.z, 0, first.goal.stop).length; first.cls = rules.classOf(first.dist);
+  G.fares.push(first); while (G.fares.length < WAITING) G.fares.push(newFare(G.fares));
+  crates = city.crates.map(c => ({ ...c, y: baseHeight(c.x, c.z) + 0.6, vx: 0, vy: 0, vz: 0, r: 0, out: 0 }));
+  combo.reset(); skidPos.fill(0); skidGeo.attributes.position.needsUpdate = true; camPos = null; hintFor = 9;
+  $('#pops').replaceChildren(); $('#fare').hidden = true; $('#best').textContent = best ? `Best $${best}` : '';
+  startAudio(opt); setState('play');
+}
+function pop(text, color = '#fff0d9', big = false) {
+  const p = document.createElement('p'); p.textContent = text; p.style.color = color; if (big) p.className = 'lg';
+  p.style.top = (big ? -70 : $('#pops').querySelectorAll('p:not(.lg)').length % 3 * 30) + 'px';
+  $('#pops').append(p); setTimeout(() => p.remove(), big ? 1900 : 1100);
+}
+function stunt(name, value) {
+  const mult = combo.add(); G.stunts++; G.bestCombo = Math.max(G.bestCombo, combo.count);
+  cab.glow = Math.min(1, cab.glow + 0.07 + value * 0.01);
+  let label = name;
+  if (G.ride) { const tip = Math.round(value * mult); G.ride.tips += tip; label += ` +$${tip}`; }
+  pop(label, '#3fe0c5'); play('near', Math.min(6, combo.count));
+}
+function crash(v) {
+  if (v < 5) return;
+  shake = Math.min(1, v / 26); play('crash', v); buzz(Math.min(90, v * 4));
+  const fx = Math.sin(cab.heading), fz = Math.cos(cab.heading); burst(cab.x + fx * 2, cab.y + 1, cab.z + fz * 2, 8, ['#ffd98a', '#ff9a6a'], 6, 0.16);
+  if (v > 9) { if (combo.count > 2) pop('Combo lost', '#ff8f7d'); combo.reset(); }
+}
+function step(dt) {
+  time += dt;
+  const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autogas), cmd = locked ? { steer: 0, gas: false, brake: false } : raw, was = cab.boosting;
+  // While stopping for someone, brake should hold the cab, not reverse out of the ring.
+  const inRing = target && Math.hypot(target.x - cab.x, target.z - cab.z) < 7;
+  if (cmd.brake && inRing && cab.speed <= 0.5) { cab.vx *= 0.8; cab.vz *= 0.8; cmd.brake = false; cmd.gas = false; }
+  if (locked) { cab.vx *= Math.exp(-14 * dt); cab.vz *= Math.exp(-14 * dt); }
+  if (G.mode === 'free') cab.glow = Math.min(1, cab.glow + dt * 0.05);
+  stepCab(cab, cmd, dt, city, (e, v) => {
+    if (e === 'hit') crash(v);
+    else { play('land'); buzz(25); shake = Math.max(shake, 0.25); for (let i = 0; i < 6; i++) puff(cab.x, cab.y + 0.2, cab.z, (Math.random() - 0.5) * 9, 1, (Math.random() - 0.5) * 9, 0.6, 0.5, '#c9aeb0'); if (v > 0.55) stunt(v > 1.1 ? 'Sky high!' : 'Air time', Math.round(v * 4)); }
+  });
+  if (cab.boosting && !was) { play('boost'); buzz(20); }
+  traffic.step(dt, cab, () => {});
+  traffic.contact(cab, time, (e, v) => { if (e === 'crash') { crash(v); play('horn'); } else stunt('Close one', 2); });
+
+  if (cab.drifting && cab.slip > 0.16) G.driftT += dt;
+  else { if (G.driftT > 0.55) stunt(G.driftT > 1.4 ? 'Long drift' : 'Drift', Math.round(1 + G.driftT * 3)); G.driftT = 0; }
+  combo.tick(dt);
+
+  const v = Math.hypot(cab.vx, cab.vz);
+  for (const c of crates) {
+    if (!c.out && Math.hypot(c.x - cab.x, c.z - cab.z) < 2 && Math.abs(c.y - cab.y) < 2 && v > 2) {
+      c.out = 1; c.vx = cab.vx * 1.1 + (Math.random() - 0.5) * 8; c.vz = cab.vz * 1.1 + (Math.random() - 0.5) * 8; c.vy = 5 + v * 0.2; play('crate'); cab.glow = Math.min(1, cab.glow + 0.02);
+    }
+    if (c.out && c.out < 4) {
+      c.out += dt; c.vy -= 22 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.r += dt * 9;
+      const g = heightAt(c.x, c.z) + 0.6; if (c.y < g) { c.y = g; c.vy = Math.abs(c.vy) * 0.4; c.vx *= 0.7; c.vz *= 0.7; }
+    }
+  }
+  if (cab.grounded && (cab.slip > 0.16 || (cmd.brake && cab.speed > 9))) {
+    for (const k of [0, 1]) { const o = k ? 0.95 : -0.95, x = cab.x - Math.sin(cab.heading) * 1.35 - Math.cos(cab.heading) * o, z = cab.z - Math.cos(cab.heading) * 1.35 + Math.sin(cab.heading) * o; skid(k, x, z); if (Math.random() < dt * 26) puff(x, cab.y + 0.3, z, 0, 1.5, 0, 0.55, 0.6, '#d8c4d4'); }
+  } else lastSkid[0] = lastSkid[1] = null;
+  if (cab.boosting && Math.random() < dt * 70) puff(cab.x - Math.sin(cab.heading) * 2.4, cab.y + 0.6, cab.z - Math.cos(cab.heading) * 2.4, -cab.vx * 0.1, 1, -cab.vz * 0.1, 0.4, 0.35, pick(['#ffc46b', '#ff8a5c', '#fff2c0']));
+  shake = Math.max(0, shake - dt * 2.2);
+  if (G.mode === 'shift') clocks(dt);
+  passengers(dt);
+}
+function clocks(dt) {
+  if (G.board <= 0) G.clock = Math.max(0, G.clock - dt);
+  if (G.clock < 10 && Math.ceil(G.clock) !== G.tick) { G.tick = Math.ceil(G.clock); if (G.tick) play('tick'); }
+  if (G.clock <= 0) { G.end += dt; if (G.end > 0.4) finish(); }
+}
+let target = null;
+function passengers(dt) {
+  if (G.board > 0) { if ((G.board -= dt) <= 0) G.board = 0; return; }
+  const slow = Math.abs(cab.speed) < 4.5 && cab.grounded, near = s => Math.hypot(s.x - cab.x, s.z - cab.z);
+  const r = G.ride;
+  if (!r) {
+    target = null; let d = 1e9; for (const f of G.fares) { const q = near(f.stop); if (q < d) { d = q; target = f.stop; } }
+    const f = G.fares.find(k => near(k.stop) < 7);
+    if (f && slow) {
+      G.fares[G.fares.indexOf(f)] = newFare(G.fares);
+      const wait = rules.patience(f.dist, G.done), add = rules.pickupTime(f.dist, G.done);
+      G.ride = { ...f, wait, left: wait, tips: 0 }; G.clock += add; G.board = 0.7; G.path = null; target = f.goal.stop; play('pickup'); buzz(30);
+      pop(G.mode === 'shift' ? `+${add}s` : 'All aboard', '#ffc46b', true); $('#fare').hidden = false;
+      $('#fare .face').style.background = f.who.color; $('#fare b').textContent = f.goal.name; $('#fare span').textContent = `${f.who.name}, ${f.who.bit}`;
+    }
+    return;
+  }
+  target = r.goal.stop;
+  if (G.mode === 'shift') r.left -= dt;
+  if (r.left <= 0) { G.ride = null; $('#fare').hidden = true; pop(pick(rules.SAD), '#ff8f7d', true); play('fail'); combo.reset(); return; }
+  if (near(target) < 7.5 && slow) {
+    const b = rules.dropBonus(r.left, r.wait), pay = Math.round(rules.farePrice(r.dist) * b.tip) + r.tips;
+    G.cash += pay; G.tips += r.tips; G.done++; G.clock += b.time; G.ride = null; G.board = 0.7; $('#fare').hidden = true; play('drop'); buzz([30, 40, 60]);
+    pop(`${b.word} $${pay}`, '#ffc46b', true); pop(pick(rules.HAPPY)); burst(cab.x, cab.y + 2.5, cab.z, 26, ['#ff6b57', '#3fe0c5', '#ffd98a', '#f78fb3'], 8, 0.24);
+  }
+}
+function finish() {
+  const record = G.mode === 'shift' && G.cash > best; if (record) store.set('best', best = G.cash);
+  $('#total').textContent = `$${G.cash}`; $('#rank').textContent = rules.rankFor(G.cash) + (record ? ', and a new best' : '');
+  $('#stats').innerHTML = [['Fares', G.done], ['Tips', `$${G.tips}`], ['Stunts', G.stunts], ['Longest combo', G.bestCombo]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  setState('over'); play('drop');
+}
+
+// ---- drawing ---------------------------------------------------------------
+let camPos = null, camHead = 0, spin = 0;
+const look = new T.Vector3();
+function drawCab(dt) {
+  const fx = Math.sin(cab.heading), fz = Math.cos(cab.heading), g = model.group;
+  const h = (a, b) => heightAt(cab.x + fx * a - fz * b, cab.z + fz * a + fx * b), k = Math.min(1, dt * 14);
+  const pitch = cab.grounded ? -Math.atan2(h(1.4, 0) - h(-1.4, 0), 2.8) : -cab.vy * 0.018, roll = cab.grounded ? -Math.atan2(h(0, 0.9) - h(0, -0.9), 1.8) : 0;
+  drawCab.p = (drawCab.p || 0) + (pitch - (drawCab.p || 0)) * k; drawCab.r = (drawCab.r || 0) + (roll - (drawCab.r || 0)) * k;
+  g.position.set(cab.x, cab.y, cab.z); g.quaternion.setFromEuler(E.set(drawCab.p, cab.heading, drawCab.r, 'YXZ'));
+  const lean = cab.steer * Math.min(1, Math.abs(cab.speed) / 20); model.body.rotation.z += ((cab.drifting ? 0.11 : 0.06) * lean - model.body.rotation.z) * k;
+  const dive = cab.boosting ? -0.05 : 0; model.body.rotation.x += (dive - model.body.rotation.x) * k; model.body.position.y = Math.sin(time * 40) * 0.012;
+  spin += cab.speed * dt / 0.46; for (const w of model.wheels) { w.m.rotation.x = spin % 6.283; if (w.front) w.p.rotation.y = -cab.steer * 0.45; }
+  model.lantern.material.color.set(G?.ride ? '#ff8a5c' : '#ffd98a').multiplyScalar(0.8 + cab.glow * 0.5);
+  const gy = heightAt(cab.x, cab.z), up = cab.y - gy, s = Math.max(0.4, 1 - up * 0.08);
+  shadow.position.set(cab.x, gy + 0.12, cab.z); shadow.scale.set(1.45 * s, 1, 2.7 * s); shadow.quaternion.setFromEuler(E.set(-Math.atan2(h(1.4, 0) - h(-1.4, 0), 2.8), cab.heading, 0, 'YXZ'));
+}
+function drawCamera(dt) {
+  if (state === 'menu') {
+    const a = performance.now() / 14000; camera.position.set(Math.sin(a) * 150, 62, Math.cos(a) * 150); look.set(0, 14, 0); camera.lookAt(look); setFov(52); return;
+  }
+  const v = Math.hypot(cab.vx, cab.vz), back = 9.2 + v * 0.045;
+  let diff = cab.heading - camHead; if (v > 8 && cab.speed > 0) diff = Math.atan2(cab.vx, cab.vz) - camHead;
+  diff = Math.atan2(Math.sin(diff), Math.cos(diff)); if (!camPos) { camHead = cab.heading; diff = 0; }
+  camHead += diff * Math.min(1, dt * 5.5);
+  const sx = Math.sin(camHead), sz = Math.cos(camHead); let r = back;
+  for (let q = 2; q <= back; q += 0.6) if (inBuilding(city, cab.x - sx * q, cab.y + 3, cab.z - sz * q)) { r = Math.max(2.5, q - 0.6); break; }
+  const x = cab.x - sx * r, z = cab.z - sz * r, y = Math.max(cab.y + 4.1 + (back - r) * 0.25, heightAt(x, z) + 2.2);
+  if (!camPos) camPos = new T.Vector3(x, y, z); camPos.x = x; camPos.z = z; camPos.y += (y - camPos.y) * Math.min(1, dt * 9);
+  const j = shake * shake * 0.9; camera.position.set(camPos.x + (Math.random() - 0.5) * j, camPos.y + (Math.random() - 0.5) * j, camPos.z + (Math.random() - 0.5) * j);
+  look.set(cab.x + sx * 7, cab.y + 1.7, cab.z + sz * 7); camera.lookAt(look); setFov(60 + v * 0.3 + (cab.boosting ? 7 : 0), dt);
+}
+function setFov(f, dt = 1) {
+  if (camera.aspect < 1) f += 14; const n = camera.fov + (f - camera.fov) * Math.min(1, dt * 6);
+  if (Math.abs(n - camera.fov) > 0.01) { camera.fov = n; camera.updateProjectionMatrix(); }
+}
+function drawMarkers() {
+  const busy = !!G?.ride, list = busy ? [] : G?.fares || [];
+  for (let i = 0; i <= WAITING; i++) {
+    const f = i < WAITING ? list[i] : null, s = f ? f.stop : i === WAITING && busy ? G.ride.goal.stop : null;
+    if (!s) { for (const m of [rings, columns, hailers]) place(m, i, 0, -90, 0, 0.001); continue; }
+    const y = heightAt(s.x, s.z), pulse = 1 + Math.sin(time * 4 + i) * 0.05; C.set(f ? f.cls.color : '#ffc46b');
+    place(rings, i, s.x, y + 0.35, s.z, pulse); place(columns, i, s.x, y, s.z, pulse, f ? 14 : 60, pulse); rings.setColorAt(i, C); columns.setColorAt(i, C); hailers.setColorAt(i, C.set(f ? f.who.color : '#fff'));
+    if (f) place(hailers, i, s.wx, baseHeight(s.wx, s.wz) + Math.abs(Math.sin(time * 6 + i)) * 0.7, s.wz, 1.35, 1.35, 1.35, Math.atan2(cab.x - s.wx, cab.z - s.wz)); else place(hailers, i, 0, -90, 0, 0.001);
+  }
+  for (const m of [rings, columns, hailers]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+}
+function drawTrail(dt) {
+  let k = 0;
+  if (G?.ride) {
+    if ((G.pathT -= dt) <= 0 || !G.path) { G.path = route(cab.x, cab.z, cab.heading, G.ride.goal.stop); G.pathT = 0.2; }
+    const pts = G.path.points, gap = 6.5, flow = (time * 9) % gap; let need = 9 + flow, run = 0;
+    for (let i = 1; i < pts.length && k < TRAIL; i++) {
+      const a = pts[i - 1], b = pts[i], d = Math.hypot(b.x - a.x, b.z - a.z), dx = (b.x - a.x) / d, dz = (b.z - a.z) / d;
+      while (need <= run + d && k < TRAIL) {
+        const q = need - run, x = a.x + dx * q, z = a.z + dz * q, slope = Math.atan2(baseHeight(x + dx, z + dz) - baseHeight(x - dx, z - dz), 2);
+        place(trail, k++, x, baseHeight(x, z) + 0.45, z, 1.1, 1.1, 1.1, Math.atan2(dx, dz), -slope); need += gap;
+      }
+      run += d;
+    }
+  }
+  while (k < TRAIL) place(trail, k++, 0, -90, 0, 0.001);
+  trail.instanceMatrix.needsUpdate = true;
+}
+function drawBits(dt) {
+  puffs.forEach((p, i) => {
+    if (p.life <= 0) { place(puffMesh, i, 0, -90, 0, 0.001); return; }
+    p.life -= dt; p.vy -= p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; place(puffMesh, i, p.x, p.y, p.z, Math.max(0.001, p.size * Math.sin(Math.max(0, p.life / p.max) * 2.6 + 0.5)), undefined, undefined, i + time * 4);
+  }); puffMesh.instanceMatrix.needsUpdate = true;
+  crates.forEach((c, i) => place(crateMesh, i, c.x, c.out >= 4 ? -90 : c.y, c.z, 1, 1, 1, c.r + i, c.r * 0.7)); crateMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---- HUD -------------------------------------------------------------------
+const mapCtx = $('#map').getContext('2d'), mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = 264;
+const mp = v => 132 + v / (HALF + WALK) * 126;
+{
+  const g = mapBase.getContext('2d'); g.fillStyle = '#2f2550d0'; g.beginPath(); g.roundRect(0, 0, 264, 264, 34); g.fill(); g.strokeStyle = '#8f7fb8'; g.lineWidth = 7; g.lineCap = 'round';
+  for (let i = 0; i < N; i++) { g.beginPath(); g.moveTo(mp(node(i)), mp(-HALF)); g.lineTo(mp(node(i)), mp(HALF)); g.moveTo(mp(-HALF), mp(node(i))); g.lineTo(mp(HALF), mp(node(i))); g.stroke(); }
+}
+let hudT = 0, hintFor = 0; const shown = {};
+const put = (sel, v) => { if (shown[sel] !== v) { shown[sel] = v; $(sel).textContent = v; } };
+function drawHud(dt) {
+  if ((hudT -= dt) > 0) return; hudT = 0.06;
+  put('#cash b', `$${G.cash}`); put('#clock', G.mode === 'free' ? '∞' : String(Math.ceil(G.clock))); $('#clock').classList.toggle('low', G.mode === 'shift' && G.clock < 10);
+  $('#glow').style.strokeDasharray = `${cab.glow * 100} 100`; $('#combo').hidden = combo.count < 2; put('#combo', `Combo ${combo.count}, tips ×${combo.mult}`);
+  if (G.ride) { put('#fare em', G.mode === 'free' ? '' : String(Math.ceil(G.ride.left))); $('#fare .bar i').style.transform = `scaleX(${G.ride.left / G.ride.wait})`; $('#fare .bar i').style.background = G.ride.left / G.ride.wait > 0.3 ? '#3fe0c5' : '#ff6b57'; }
+  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : 'Hold Brake to stop in a glowing ring and pick someone up');
+  if (G.ride && !shown.ride) { hintFor = 6; } shown.ride = !!G.ride;
+  const g = mapCtx; g.clearRect(0, 0, 264, 264); g.drawImage(mapBase, 0, 0);
+  if (G.ride) {
+    g.strokeStyle = '#ffd98a'; g.lineWidth = 7; g.lineJoin = 'round'; g.beginPath(); (G.path?.points || []).forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](mp(p.x), mp(p.z))); g.stroke();
+    g.fillStyle = '#ff6b57'; g.beginPath(); g.arc(mp(G.ride.goal.stop.x), mp(G.ride.goal.stop.z), 11, 0, 7); g.fill();
+  } else for (const f of G.fares) { g.fillStyle = f.cls.color; g.beginPath(); g.arc(mp(f.stop.x), mp(f.stop.z), 7, 0, 7); g.fill(); }
+  g.save(); g.translate(mp(cab.x), mp(cab.z)); g.rotate(-cab.heading); g.fillStyle = '#fff'; g.strokeStyle = '#2f2550'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(10, -11); g.lineTo(0, -5); g.lineTo(-10, -11); g.closePath(); g.stroke(); g.fill(); g.restore();
+}
+
+// ---- main loop -------------------------------------------------------------
+let scale = Math.min(devicePixelRatio || 1, 2), slow = 0, fast = 0, acc = 0, last = 0;
+function resize() { renderer.setPixelRatio(scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+/** Trades resolution for frame rate on slower phones. */
+function adapt(dt) {
+  if (dt > 0.024) { slow++; fast = 0; } else { fast++; slow = Math.max(0, slow - 0.5); }
+  const cap = Math.min(devicePixelRatio || 1, 2);
+  if (slow > 50 && scale > 0.6) { scale = Math.max(0.6, scale * 0.85); slow = 0; resize(); } else if (fast > 900 && scale < cap) { scale = Math.min(cap, scale * 1.1); fast = 0; resize(); }
+}
+const H = 1 / 120;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
+  if (state === 'paused' || state === 'load') return;
+  if (state === 'play') { adapt(dt); acc += dt; while (acc >= H && state === 'play') { step(H); acc -= H; } }
+  else if (state === 'menu') { time += dt; traffic.step(Math.min(dt, 0.05), { x: 999, z: 999, vx: 0, vz: 0 }, () => {}); }
+  traffic.draw(time); drawCab(dt); drawCamera(dt); drawMarkers(); drawTrail(dt); drawBits(dt); sky.position.copy(camera.position);
+  if (state === 'play') { drawHud(dt); engineSound(cab.speed, !G.board, cab.grounded ? cab.slip * 0.4 : 0, cab.boosting, true); }
+  renderer.render(scene, camera);
+}
+
+const menu = () => { G = null; crates = city.crates.map(c => ({ ...c, y: baseHeight(c.x, c.z) + 0.6, r: 0, out: 0 })); setState('menu'); };
+const pause = () => { if (state === 'play') { setState('paused'); suspendAudio(); } };
+const resume = () => { resumeAudio(); last = performance.now(); setState('play'); };
+$('#start').onclick = $('#again').onclick = () => reset('shift'); $('#cruise').onclick = () => reset('free');
+$('#pause').onclick = pause; $('#resume').onclick = resume; $('#quit').onclick = () => { resumeAudio(); finish(); }; $('#home').onclick = menu;
+addEventListener('keydown', e => { if (e.repeat) return; if (e.code === 'Escape' || e.code === 'KeyP') state === 'play' ? pause() : state === 'paused' && resume(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); suspendAudio(); } else if (state !== 'paused') resumeAudio(); });
+// Called by the Android shell. back() returns false when the app should close.
+self.LanternCab = { pause, back() { if (state === 'play') pause(); else if (state === 'paused' || state === 'over') menu(); else return false; return true; } };
+// Hooks for the browser tests: `drive` replaces player input.
+self.__dev = { drive: null, get cab() { return cab; }, get G() { return G; }, city, renderer, traffic, get state() { return state; }, step, route };
+
+applyOptions(); resize(); menu(); requestAnimationFrame(frame);

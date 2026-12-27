@@ -8,6 +8,7 @@
 .externalNativeBuild
 .cxx
 app/build/
+taxi/build/
 *.apk
 *.aab
 *.keystore

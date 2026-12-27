@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lantern Cab</title>
+<meta name="claude:search" content="Lantern Cab is a 3D arcade taxi driving game set in a hilly harbour town at dusk. You pick up odd passengers, drift, jump ramps and squeeze past traffic for tips, and race the clock to landmarks. Touch, keyboard and gamepad controls. Open-world driving, score attack, time attack.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-state="load">
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <div id="cash"><b>$0</b><span id="best"></span></div>
+  <div id="clock">70</div>
+  <canvas id="map" width="264" height="264"></canvas>
+  <button id="pause" aria-label="Pause"><i></i><i></i></button>
+  <div id="fare" hidden><div class="face"></div><div><b></b><span></span></div><em></em><div class="bar"><i></i></div></div>
+  <div id="pops"></div>
+  <div id="combo" hidden></div>
+  <div id="hint"></div>
+  <div id="steer"><div><s></s><i></i><s></s></div></div>
+  <div id="pedals">
+    <button data-pedal="boost" class="boost"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/><circle id="glow" cx="50" cy="50" r="46" pathLength="100"/></svg>Glow</button>
+    <button data-pedal="drift">Drift</button>
+    <button data-pedal="brake">Brake</button>
+    <button data-pedal="gas" class="gas">Gas</button>
+  </div>
+</div>
+
+<section id="menu" class="panel">
+  <h1>Lantern<br>Cab</h1>
+  <p>Wickport after sundown. Everyone is late, and yours is the only cab still lit.</p>
+  <div class="go"><button id="start" class="big">Start shift</button><button id="cruise">Free drive</button></div>
+  <div class="opts"></div>
+</section>
+
+<section id="paused" class="panel">
+  <h2>Parked</h2>
+  <div class="go"><button id="resume" class="big">Keep driving</button><button id="quit">End shift</button></div>
+  <div class="opts"></div>
+  <ul class="how">
+    <li>Stop inside a ring to pick someone up, then follow the lantern trail.</li>
+    <li>Near misses, drifts and jumps build a combo. With a passenger aboard, they pay tips.</li>
+    <li>Stunts also charge Glow. Hold it for a burst of speed.</li>
+    <li>Keyboard: arrows or WASD, Space to drift, Shift for Glow.</li>
+  </ul>
+</section>
+
+<section id="over" class="panel">
+  <h2>Shift over</h2>
+  <div id="total"></div><div id="rank"></div>
+  <dl id="stats"></dl>
+  <div class="go"><button id="again" class="big">Another shift</button><button id="home">Menu</button></div>
+</section>
+
+<div id="loading">Lighting the lanterns</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

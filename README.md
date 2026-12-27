@@ -4,6 +4,9 @@ An Android speed-reading app. Feed it a PDF, a text file, or pasted text and it
 paces you through the content with your choice of focus mode, speed, and
 highlighting.
 
+This repository also holds **Lantern Cab**, a separate 3D arcade taxi game, in
+[`taxi/`](taxi/README.md).
+
 ## Features
 
 **Three focus modes**
