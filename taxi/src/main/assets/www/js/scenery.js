@@ -1,6 +1,6 @@
-// Turns the city data into a handful of merged meshes (one draw call each).
+// Turns a town into a handful of merged meshes (one draw call each).
 import * as T from '../vendor/three.min.js';
-import { N, S, ROAD, WALK, HALF, node, baseHeight, ramps, rng } from './citymap.js';
+import { WALK, baseHeight, beside, landAt, roadEdge, rng } from './citymap.js';
 
 /** Collects coloured primitives and bakes them into one geometry. */
 export class Builder {
@@ -27,6 +27,10 @@ export class Builder {
     return this.put(new T.CylinderGeometry(r2, r, h, this.low ? Math.min(seg, 6) : seg), x, y, z, 1, 1, 1, color, rx, ry, rz);
   }
   ball(x, y, z, r, color, sy = 1, detail = 1) { return this.put(new T.IcosahedronGeometry(1, this.low ? 0 : detail), x, y, z, r, r * sy, r, color); }
+  tri(a, b, c, color) {
+    const n = new T.Vector3().subVectors(b, a).cross(new T.Vector3().subVectors(c, a)).normalize(), k = new T.Color(color);
+    for (const v of [a, b, c]) { this.p.push(v.x, v.y, v.z); this.n.push(n.x, n.y, n.z); this.c.push(k.r, k.g, k.b); this.u.push(0, 0); }
+  }
   quad(a, b, c, d, color, uv) {
     const e1 = new T.Vector3().subVectors(b, a), e2 = new T.Vector3().subVectors(d, a);
     const n = e1.cross(e2).normalize(), k = new T.Color(color), q = [a, b, c, a, c, d], w = [0, 1, 2, 0, 2, 3];
@@ -44,6 +48,7 @@ export class Builder {
     return g;
   }
 }
+const TENT = new T.ConeGeometry(1, 1, 4);
 const BOX = new T.BoxGeometry(1, 1, 1);
 const V = (x, y, z) => new T.Vector3(x, y, z);
 
@@ -54,47 +59,76 @@ function canvasTexture(w, h, draw) {
   return t;
 }
 
-function ground(city) {
-  const b = new Builder();
-  const cuts = [];
-  for (let i = 0; i < N - 1; i++) for (const o of [0, 5, ROAD, WALK, 19, 25, 31, 38, 45, 51, 57, S - WALK, S - ROAD, 71]) cuts.push(node(i) + o);
-  cuts.push(HALF); cuts.push(HALF + 5, HALF + ROAD, HALF + WALK);
-  cuts.unshift(-HALF - WALK, -HALF - ROAD, -HALF - 5);
-  const fill = { T: '#8d7f9c', H: '#a98f8c', P: '#5f8f6b', L: '#d9b99a', D: '#85798a' };
-  const off = v => Math.abs(v - node(Math.max(0, Math.min(N - 1, Math.round((v + HALF) / S)))));
-  for (let i = 0; i + 1 < cuts.length; i++) for (let j = 0; j + 1 < cuts.length; j++) {
-    const [x0, x1, z0, z1] = [cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]], mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
-    const d = Math.min(off(mx), off(mz));
-    let color = '#4a4263';
-    if (d > ROAD) color = '#c9aeb0';
-    if (d > WALK) {
-      const k = city.blocks.find(q => Math.abs(q.cx - mx) < S / 2 && Math.abs(q.cz - mz) < S / 2);
-      color = fill[k.kind];
-    }
-    const at = (x, z) => V(x, baseHeight(x, z), z);
-    b.quad(at(x0, z0), at(x0, z1), at(x1, z1), at(x1, z0), color);
+/** Land, clipped to the coast, tucked just under the roads. */
+function ground(city, theme) {
+  const b = new Builder(), { n, G, E, land, edge, height, def } = city, base = {}, R = rng(2);
+  for (const k in theme.ground) base[k] = new T.Color(theme.ground[k]);
+  const c = new T.Color(), at = o => { const x = o % n * G - E, z = Math.floor(o / n) * G - E; return { x, z, v: land[o], y: (height[o] + baseHeight(x, z)) / 2 - (edge[o] < WALK + 0.6 ? 0.95 : 0) }; };
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const o = j * n + i, q = [at(o), at(o + n), at(o + n + 1), at(o + 1)]; if (q.every(p => p.v <= 0)) continue;
+    const poly = clip(q); if (poly.length < 3) continue;
+    const x = q[0].x + G / 2, z = q[0].z + G / 2;
+    c.copy(base[def.district(x, z)]); if (land[o] < 13) c.lerp(base.shore, 1 - Math.max(0, land[o]) / 13);
+    if (def.crater && Math.hypot(x - def.crater[0], z - def.crater[1]) < def.crater[2]) c.set('#5a3f4a');
+    c.multiplyScalar(0.96 + R() * 0.08);
+    for (let k = 1; k + 1 < poly.length; k++) b.tri(poly[0], poly[k], poly[k + 1], c);
   }
   return b.geometry();
 }
+/** Keeps the part of a cell where v > 0; the points where v = 0 are flagged. */
+function clip(q) {
+  const out = [];
+  q.forEach((a, k) => { const b = q[(k + 1) % q.length]; if (a.v > 0) out.push(V(a.x, a.y, a.z)); if (a.v > 0 !== b.v > 0) { const t = a.v / (a.v - b.v), p = V(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t); p.rim = true; out.push(p); } });
+  return out;
+}
 
-function markings(city) {
-  const b = new Builder(), y = 0.07;
-  const strip = (x0, x1, z0, z1, color) => {
-    const at = (x, z) => V(x, baseHeight(x, z) + y, z);
-    b.quad(at(x0, z0), at(x0, z1), at(x1, z1), at(x1, z0), color);
-  };
-  for (let l = 0; l < N; l++) for (let k = 0; k < N - 1; k++) {
-    const c = node(l), a = node(k);
-    for (let s = ROAD + 5; s < S - ROAD - 5; s += 6) {
-      strip(a + s, a + s + 3, c - 0.17, c + 0.17, '#ffd9a0');
-      strip(c - 0.17, c + 0.17, a + s, a + s + 3, '#ffd9a0');
+const SURFACE = { avenue: '#443c5e', street: '#4a4263', lane: '#6a5a72', dirt: '#a3764f' };
+/** Asphalt, pavements and paint, as three stacked layers. */
+function roads(city) {
+  const walk = new Builder(), tar = new Builder(), paint = new Builder();
+  const at = (e, s, off, up) => { const p = beside(e, s, off); return V(p.x, baseHeight(p.x, p.z) + up, p.z); };
+  const strip = (b, e, s0, s1, o0, o1, up, color) => b.quad(at(e, s0, o0, up), at(e, s0, o1, up), at(e, s1, o1, up), at(e, s1, o0, up), color);
+  for (const e of city.edges) {
+    const n = e.pts.length - 1, w = e.w, d = e.step, tarmac = SURFACE[e.kind], path = e.kind === 'dirt' ? '#8f8a5c' : '#c9aeb0';
+    for (let k = 0; k < n; k++) {
+      const s = k * d;
+      for (const [a, b] of [[-w, -w / 2], [-w / 2, 0], [0, w / 2], [w / 2, w]]) strip(tar, e, s, s + d, a, b, 0.05, tarmac);
+      for (const g of [-1, 1]) { const m = beside(e, s + d / 2, g * (w + 1)); if (roadEdge(city, m.x, m.z) < -0.8) continue; strip(walk, e, s, s + d, g > 0 ? w - 0.1 : -w - WALK, g > 0 ? w + WALK : -w + 0.1, 0.02, path); }
     }
-    for (const e of [ROAD + 0.6, S - ROAD - 3.2]) for (let w = -ROAD + 1; w < ROAD - 0.5; w += 2) {
-      strip(a + e, a + e + 2.6, c + w, c + w + 1, '#e9d5d8');
-      strip(c + w, c + w + 1, a + e, a + e + 2.6, '#e9d5d8');
+    const from = e.cutA + 3, to = e.len - e.cutB - 3;
+    if (e.kind === 'street') for (let s = from; s + 3 < to; s += 6) strip(paint, e, s, s + 3, -0.17, 0.17, 0.09, '#ffd9a0');
+    if (e.kind === 'avenue') for (let s = from; s + d < to; s += d) for (const o of [-0.35, 0.35]) strip(paint, e, s, s + d, o - 0.12, o + 0.12, 0.09, '#ffd9a0');
+    if (e.kind !== 'dirt') for (const [cut, v] of [[e.cutA, e.a], [e.len - e.cutB, e.b]]) if (city.nodes[v].ends.length > 2) { const s = v === e.a ? cut - 0.6 : cut - 2; for (let o = -w + 1; o < w - 0.6; o += 2) strip(paint, e, s, s + 2.6, o, o + 1, 0.09, '#e9d5d8'); }
+  }
+  for (const n of city.nodes) if (n.ends.length) {   // round off each junction
+    const color = SURFACE[n.ends.reduce((a, q) => (q.e.w > a.e.w ? q : a)).e.kind];
+    for (const [b, r, up, col] of [[tar, n.r, 0.05, color], [walk, n.r + WALK, 0.02, '#c9aeb0']]) for (let i = 0; i < 20; i++) {
+      const p = (k, f) => { const x = n.x + Math.sin(k / 10 * Math.PI) * r * f, z = n.z + Math.cos(k / 10 * Math.PI) * r * f; return V(x, baseHeight(x, z) + up, z); };
+      b.tri(p(i, 0), p(i, 0.5), p(i + 1, 0.5), col); b.quad(p(i, 0.5), p(i, 1), p(i + 1, 1), p(i + 1, 0.5), col);
     }
   }
-  return b.geometry();
+  return [walk, tar, paint].map(b => b.geometry());
+}
+
+/** A low wall wherever you could otherwise fall in: coast, canals and bridges. */
+function walls(city, extra, glow) {
+  const { n, G, E, drive } = city, at = o => { const x = o % n * G - E, z = Math.floor(o / n) * G - E; return { x, z, v: drive[o], y: baseHeight(x, z) }; };
+  let lamp = 0;
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const o = j * n + i, a = drive[o] > 0, b = drive[o + 1] > 0, c = drive[o + n] > 0, d = drive[o + n + 1] > 0; if (a === b && b === c && c === d) continue;
+    const rim = clip([at(o), at(o + n), at(o + n + 1), at(o + 1)]).filter(p => p.rim);
+    for (let k = 0; k + 1 < rim.length; k += 2) {
+      const [p, q] = [rim[k], rim[k + 1]], mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2, bridge = landAt(city, mx, mz) < -2.5, l = Math.hypot(q.x - p.x, q.z - p.z) + 0.25; if (l < 0.4) continue;
+      const y = (p.y + q.y) / 2, turn = Math.atan2(-(q.z - p.z), q.x - p.x), low = bridge ? 1.5 : y + 4, tilt = Math.atan2(q.y - p.y, l);
+      extra.box(mx, y + (1 - low) / 2, mz, l, 1 + low, 0.6, bridge ? '#b98a94' : '#a98a96', turn, 0, tilt); extra.box(mx, y + 1.05, mz, l, 0.2, 0.9, '#d9b9bd', turn, 0, tilt);
+      if (lamp++ % 5 === 0) glow.ball(mx, y + 1.5, mz, 0.38, '#ff9e7a', 1, 0);
+    }
+  }
+  for (const e of city.edges) for (let s = 8; s < e.len; s += 17) { const p = beside(e, s, 0); if (landAt(city, p.x, p.z) < -4) { const y = baseHeight(p.x, p.z), t = Math.atan2(-p.tz, p.tx); extra.box(p.x, (y - 6) / 2, p.z, 2.2, y + 3, e.w * 1.8, '#8a6f86', t); } }
+  for (const e of city.edges) for (let s = 0; s + 0.1 < e.len; s += e.step) { // the underside of the deck
+    if (landAt(city, beside(e, s, 0).x, beside(e, s, 0).z) > 1) continue;
+    const at = (d, o) => { const p = beside(e, d, o); return V(p.x, baseHeight(p.x, p.z) - 0.9, p.z); }, o = e.w + WALK; extra.quad(at(s, -o), at(s + e.step, -o), at(s + e.step, o), at(s, o), '#8a6f86');
+  }
 }
 
 const PALETTE = {
@@ -104,45 +138,36 @@ const PALETTE = {
 };
 
 function buildings(city) {
-  const walls = new Builder(), extra = new Builder(), glow = new Builder(), R = rng(5);
+  const face = new Builder(), extra = new Builder(), glow = new Builder(), R = rng(5);
   for (const q of city.buildings) {
     const pal = PALETTE[q.style], color = pal[Math.floor(q.tint * pal.length)];
-    const { x, z, w, d, y0, top } = q, h = top - y0, dark = new T.Color(color).multiplyScalar(0.6);
-    if (q.style === 'crate') {
-      for (let y = y0; y < top - 0.1; y += h / 2) extra.box(x, y + h / 4, z, w, h / 2 - 0.12, d, y === y0 ? color : pal[(Math.floor(q.tint * 9) + 1) % 3]);
-      continue;
-    }
+    const { y0, top, hw, hd } = q, w = hw * 2, d = hd * 2, h = top - y0, dark = new T.Color(color).multiplyScalar(0.6), ry = Math.atan2(-q.s, q.c);
+    const P = (u, y, v) => V(q.x + q.c * u - q.s * v, y, q.z + q.s * u + q.c * v), box = (b, u, y, v, a, e, f, col) => { const p = P(u, y, v); b.box(p.x, y, p.z, a, e, f, col, ry); };
+    if (q.style === 'crate') { for (let k = 0; k < 2; k++) box(extra, 0, y0 + h * (k / 2 + 0.25), 0, w, h / 2 - 0.12, d, k ? pal[(Math.floor(q.tint * 9) + 1) % 3] : color); continue; }
     const cu = 3.2 * 8, cv = 3.4 * 8, ou = Math.floor(R() * 8) / 8, ov = Math.floor(R() * 8) / 8;
-    const wall = (ax, az, bx, bz, len) => {
-      const u = Math.max(1, Math.round(len / 3.2)) * 3.2 / cu;
-      walls.quad(V(ax, y0, az), V(bx, y0, bz), V(bx, top, bz), V(ax, top, az), color,
-        [[ou, ov], [ou + u, ov], [ou + u, ov + h / cv], [ou, ov + h / cv]]);
-    };
-    const [x0, x1, z0, z1] = [x - w / 2, x + w / 2, z - d / 2, z + d / 2];
-    wall(x0, z1, x1, z1, w); wall(x1, z0, x0, z0, w); wall(x1, z1, x1, z0, d); wall(x0, z0, x0, z1, d);
+    const wall = (u0, v0, u1, v1, len) => { const u = Math.max(1, Math.round(len / 3.2)) * 3.2 / cu; face.quad(P(u0, y0, v0), P(u1, y0, v1), P(u1, top, v1), P(u0, top, v0), color, [[ou, ov], [ou + u, ov], [ou + u, ov + h / cv], [ou, ov + h / cv]]); };
+    wall(-hw, hd, hw, hd, w); wall(hw, -hd, -hw, -hd, w); wall(hw, hd, hw, -hd, d); wall(-hw, -hd, -hw, hd, d);
     if (q.style === 'house') {
-      const rh = 2.6 + R() * 1.6, o = 0.5, roof = ['#6e3f5c', '#4f4a76', '#8a4650'][Math.floor(R() * 3)];
-      const A = V(x0 - o, top, z0 - o), B = V(x1 + o, top, z0 - o), C = V(x1 + o, top, z1 + o), D = V(x0 - o, top, z1 + o);
-      const E = V(x, top + rh, z0 - o), F = V(x, top + rh, z1 + o);
-      extra.quad(D, F, E, A, roof); extra.quad(C, B, E, F, roof);
-      extra.quad(D, C, F, F, color); extra.quad(B, A, E, E, color);
-      if (R() < 0.6) extra.box(x + w * 0.25, top + rh * 0.7, z + d * 0.2, 1.1, 2.6, 1.1, dark);
-      // Shop awning
-      if (R() < 0.6) extra.box(x, y0 + 4.2, z + Math.sign(z - city.blocks.reduce((a, k) => (Math.hypot(k.cx - x, k.cz - z) < Math.hypot(a.cx - x, a.cz - z) ? k : a)).cz) * (d / 2 + 0.8), w * 0.8, 0.2, 1.8, ['#ff8a5c', '#3fbfae', '#ffe0a3'][Math.floor(R() * 3)]);
+      const rh = 2.6 + R() * 1.6, o = 0.5, roof = ['#6e3f5c', '#4f4a76', '#8a4650'][Math.floor(R() * 3)], side = R() < 0.4;
+      const [a, b] = side ? [hd + o, hw + o] : [hw + o, hd + o], Q = (u, y, v) => (side ? P(v, y, -u) : P(u, y, v)), A = Q(-a, top, -b), B = Q(a, top, -b), C = Q(a, top, b), D = Q(-a, top, b), E = Q(0, top + rh, -b), F = Q(0, top + rh, b);
+      extra.quad(D, F, E, A, roof); extra.quad(C, B, E, F, roof); extra.tri(D, C, F, color); extra.tri(B, A, E, color);
+      if (R() < 0.6) box(extra, w * 0.2, top + rh * 0.7, d * 0.15, 1.1, 2.6, 1.1, dark);
+      if (R() < 0.6) box(extra, 0, y0 + 4.2, q.front * (hd + 0.8), w * 0.8, 0.2, 1.8, ['#ff8a5c', '#3fbfae', '#ffe0a3'][Math.floor(R() * 3)]);
+      box(extra, w * 0.22, y0 + 2, q.front * (hd + 0.06), 1.5, 3, 0.2, dark);
     } else {
-      extra.box(x, top + 0.35, z, w + 0.6, 0.7, d + 0.6, dark);
+      box(extra, 0, top + 0.35, 0, w + 0.6, 0.7, d + 0.6, dark);
       if (q.style === 'tower') {
-        extra.box(x + 3, top + 2, z - 3, 6, 3.4, 6, color);
-        if (h > 34) { extra.cyl(x - 4, top + 5, z + 4, 0.25, 10, '#4a4263', 0.1, 5); glow.ball(x - 4, top + 10, z + 4, 0.6, '#ff6b6b', 1, 0); }
-        if (R() < 0.6) glow.box(x, top - 1.2, z, w + 0.25, 0.5, d + 0.25, ['#3fe0c5', '#ff8fb1', '#ffc46b'][Math.floor(R() * 3)]);
+        box(extra, 3, top + 2, -3, 6, 3.4, 6, color); const m = P(-4, 0, 4);
+        if (h > 34) { extra.cyl(m.x, top + 5, m.z, 0.25, 10, '#4a4263', 0.1, 5); glow.ball(m.x, top + 10, m.z, 0.6, '#ff6b6b', 1, 0); }
+        if (R() < 0.6) box(glow, 0, top - 1.2, 0, w + 0.25, 0.5, d + 0.25, ['#3fe0c5', '#ff8fb1', '#ffc46b'][Math.floor(R() * 3)]);
       }
     }
   }
-  return { walls: walls.geometry(), extra, glow };
+  return { face: face.geometry(), extra, glow };
 }
 
 // Each landmark is a silhouette you can recognise from three blocks away.
-const SHAPES = {
+const BUILD = {
   kettle(b, g) {
     b.cyl(0, 6, 0, 9, 10, '#4fa3a5', 7, 18); b.ball(0, 11, 0, 7, '#5fb8b6', 0.45, 2); b.ball(0, 15, 0, 1.4, '#ffb27a');
     b.cyl(9.5, 9, 0, 1.8, 9, '#4fa3a5', 1, 10, 0, 0, -0.8); b.put(new T.TorusGeometry(6.5, 0.7, 6, 18, Math.PI), 0, 14, 0, 1, 1, 1, '#6e3f5c');
@@ -219,9 +244,15 @@ const SHAPES = {
   },
 };
 
-function props(city, extra, glow) {
+function props(city, theme, extra, glow) {
   for (const t of city.trees) {
-    const s = t.s, c = ['#5fa37a', '#79a86b', '#e0905f', '#d9738a'][Math.floor(t.tint * 4)];
+    const s = t.s, c = theme.trees[Math.floor(t.tint * 4)];
+    if (city.def.tree === 'palm') {
+      extra.cyl(t.x, t.y + 3 * s, t.z, 0.32 * s, 6.4 * s, '#8f6a4a', 0.2 * s, 5);
+      for (let k = 0; k < 6; k++) { const a = k * 1.047 + t.tint * 6; extra.put(TENT, t.x + Math.sin(a) * 1.5 * s, t.y + 6 * s, t.z + Math.cos(a) * 1.5 * s, 0.55 * s, 3.6 * s, 0.16 * s, c, 1.95, a, 0); }
+      continue;
+    }
+    if (city.def.tree === 'pine') { extra.cyl(t.x, t.y + 0.8 * s, t.z, 0.3 * s, 1.8 * s, '#5a4450', 0.3 * s, 5); for (let k = 0; k < 3; k++) extra.cyl(t.x, t.y + (2.6 + k * 1.7) * s, t.z, (2 - k * 0.5) * s, 2.6 * s, c, 0, 7); continue; }
     extra.cyl(t.x, t.y + 1.3 * s, t.z, 0.35 * s, 2.8 * s, '#6b4a55', 0.25 * s, 5);
     extra.ball(t.x, t.y + 4.2 * s, t.z, 2.1 * s, c, 1.15);
   }
@@ -230,12 +261,14 @@ function props(city, extra, glow) {
     extra.cyl(l.x, l.y + 6.7, l.z, 0.75, 0.35, '#4a4263', 0.1, 6); glow.ball(l.x, l.y + 5.9, l.z, 0.55, '#ffd58a', 1.2, 0);
   }
   for (const L of city.landmarks) {
-    const wrap = (B, all) => ({ all, from: B.p.length });
-    const a = wrap(extra), g = wrap(glow);
-    SHAPES[L.shape](extra, glow);
-    for (const [B, w] of [[extra, a], [glow, g]]) for (let i = w.from; i < B.p.length; i += 3) { B.p[i] += L.x; B.p[i + 1] += L.y - 0.4; B.p[i + 2] += L.z; }
+    const a = { from: extra.p.length }, g = { from: glow.p.length }, sn = Math.sin(L.face), cs = Math.cos(L.face);
+    extra.cyl(0, -3, 0, 10.4, 7.2, '#b89aa0', 10.2, 20); BUILD[L.shape](extra, glow);
+    for (const [B, w] of [[extra, a], [glow, g]]) for (let i = w.from; i < B.p.length; i += 3) {
+      for (const V3 of [B.p, B.n]) { const x = V3[i], z = V3[i + 2]; V3[i] = x * cs + z * sn; V3[i + 2] = z * cs - x * sn; }
+      B.p[i] += L.x; B.p[i + 1] += L.y; B.p[i + 2] += L.z;
+    }
   }
-  for (const r of ramps) {
+  for (const r of city.ramps) {
     const at = (u, v, up) => {
       const x = r.x + r.dx * u + r.dz * v, z = r.z + r.dz * u - r.dx * v;
       return V(x, baseHeight(x, z) + up, z);
@@ -248,12 +281,6 @@ function props(city, extra, glow) {
       extra.quad(at(b, w, -1), at(a, w, -1), at(a, w, ha), at(b, w, hb), '#8a4650');
     }
     extra.quad(at(l, -w, -1), at(l, w, -1), at(l, w, r.h), at(l, -w, r.h), '#6e3f5c');
-  }
-  // Sea wall with bollards
-  const e = HALF + WALK;
-  for (const s of [-1, 1]) {
-    extra.box(0, -1.4, s * e, e * 2 + 1, 4.6, 1, '#a98a96'); extra.box(s * e, -1.4, 0, 1, 4.6, e * 2 + 1, '#a98a96');
-    for (let k = -e; k <= e; k += 19) { glow.ball(k, 1.3, s * e, 0.4, '#ff9e7a', 1, 0); glow.ball(s * e, 1.3, k, 0.4, '#ff9e7a', 1, 0); }
   }
 }
 
@@ -268,7 +295,7 @@ function sign(text) {
   return s;
 }
 
-export function buildScenery(scene, city) {
+export function buildScenery(scene, city, theme) {
   const lambert = (o = {}) => new T.MeshLambertMaterial({ vertexColors: true, ...o });
   const add = (geo, mat, cast, receive) => {
     const m = new T.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = receive;
@@ -287,20 +314,21 @@ export function buildScenery(scene, city) {
   const map = facade(false), em = facade(true);
   for (const t of [map, em]) t.wrapS = t.wrapT = T.RepeatWrapping;
 
-  const { walls, extra, glow } = buildings(city);
-  props(city, extra, glow);
-  add(ground(city), lambert(), false, true);
-  add(markings(city), lambert({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), false, true);
-  add(walls, lambert({ map, emissiveMap: em, emissive: '#ffffff', emissiveIntensity: 0.75 }), true, true);
+  const { face, extra, glow } = buildings(city);
+  props(city, theme, extra, glow); walls(city, extra, glow);
+  if (city.def.crater) { const [x, z, r] = city.def.crater; glow.cyl(x, baseHeight(x, z) + 2.4, z, r * 0.62, 0.4, '#ff7a3d', r * 0.62, 18); }
+  add(ground(city, theme), lambert(), false, true);
+  roads(city).forEach((g, k) => { const m = add(g, lambert({ side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -k - 1, polygonOffsetUnits: -(k + 1) * 2 }), false, true); m.renderOrder = k - 3; });
+  add(face, lambert({ map, emissiveMap: em, emissive: '#ffffff', emissiveIntensity: theme.lit }), true, true);
   add(extra.geometry(), lambert({ side: T.DoubleSide }), true, true);
   add(glow.geometry(), new T.MeshBasicMaterial({ vertexColors: true }), false, false);
 
-  const sea = new T.Mesh(new T.CircleGeometry(900, 40).rotateX(-Math.PI / 2), new T.MeshLambertMaterial({ color: '#5f6fa8' }));
+  const sea = new T.Mesh(new T.CircleGeometry(900, 40).rotateX(-Math.PI / 2), new T.MeshLambertMaterial({ color: theme.sea }));
   sea.position.y = -3; scene.add(sea);
   const isles = new Builder(), R = rng(8);
   for (let i = 0; i < 16; i++) {
-    const a = i / 16 * Math.PI * 2 + R() * 0.3, d = 520 + R() * 180, r = 50 + R() * 70;
-    isles.cyl(Math.cos(a) * d, 8, Math.sin(a) * d, r, 24 + R() * 50, ['#7c5f8f', '#8f6590', '#6d5a92'][i % 3], r * 0.2, 7);
+    const a = i / 16 * Math.PI * 2 + R() * 0.3, d = 640 + R() * 160, r = 50 + R() * 70;
+    isles.cyl(Math.cos(a) * d, 8, Math.sin(a) * d, r, 24 + R() * 50, theme.isles[i % 3], r * 0.2, 7);
   }
   add(isles.geometry(), lambert(), false, false);
 
@@ -308,11 +336,11 @@ export function buildScenery(scene, city) {
     side: T.BackSide, fog: false, depthWrite: false,
     map: canvasTexture(1024, 512, (g, w, h) => {
       const k = g.createLinearGradient(0, 0, 0, h);
-      [[0, '#2a2a66'], [0.25, '#5a4390'], [0.38, '#b3568c'], [0.46, '#f58a78'], [0.5, '#ffc48a'], [1, '#ffc48a']].forEach(s => k.addColorStop(...s));
+      theme.sky.forEach(s => k.addColorStop(...s));
       g.fillStyle = k; g.fillRect(0, 0, w, h); g.fillStyle = '#fff';
-      for (let i = 0; i < 160; i++) { g.globalAlpha = R() * 0.8; g.fillRect(R() * w, R() * h * 0.3, 1.6, 1.6); }
+      for (let i = 0; i < 160; i++) { g.globalAlpha = R() * theme.stars; g.fillRect(R() * w, R() * h * 0.3, 1.6, 1.6); }
       for (let i = 0; i < 26; i++) {
-        g.globalAlpha = 0.28; g.fillStyle = i % 2 ? '#ffd0b0' : '#e87f9c';
+        g.globalAlpha = 0.28; g.fillStyle = theme.cloud[i % 2];
         g.beginPath(); g.ellipse(R() * w, h * (0.33 + R() * 0.12), 30 + R() * 70, 2 + R() * 5, 0, 0, 7); g.fill();
       }
     }),
@@ -322,12 +350,12 @@ export function buildScenery(scene, city) {
     fog: false, depthWrite: false, transparent: true, blending: T.AdditiveBlending,
     map: canvasTexture(128, 128, g => {
       const k = g.createRadialGradient(64, 64, 6, 64, 64, 64);
-      [[0, '#fff3d0'], [0.3, '#ffd9a0'], [0.36, '#ff9a6a88'], [1, '#ff7a6a00']].forEach(s => k.addColorStop(...s));
+      [[0, theme.disc[0]], [0.3, theme.disc[1]], [0.36, theme.disc[2] + '88'], [1, theme.disc[2] + '00']].forEach(s => k.addColorStop(...s));
       g.fillStyle = k; g.fillRect(0, 0, 128, 128);
     }),
   }));
-  sun.scale.set(230, 230, 1); sun.position.set(-700, 150, 380); scene.add(sun);
+  sun.scale.set(230, 230, 1); { const [x, , z] = theme.sun[2], l = Math.hypot(x, z); sun.position.set(x / l * 790, 165, z / l * 790); } scene.add(sun);
 
-  for (const L of city.landmarks) { const s = sign(L.name); s.position.set(L.x, L.y + 44, L.z); scene.add(s); }
+  for (const L of city.landmarks) { const s = sign(L.name); s.position.set(L.x, L.y + 45, L.z); scene.add(s); }
   return { sky };
 }

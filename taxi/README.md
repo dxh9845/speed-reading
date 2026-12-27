@@ -1,7 +1,7 @@
 # Lantern Cab
 
-An original 3D arcade taxi game for Android. Pick up the odd citizens of
-Wickport, follow the lantern trail over the hills to one of twelve landmarks,
+An original 3D arcade taxi game for Android. Pick up the town's odder citizens,
+follow the lantern trail along winding roads to one of twelve landmarks,
 and drift, jump and squeeze past traffic for tips before the clock runs out.
 
 ## Playing
@@ -26,6 +26,23 @@ steering slider and analogue Gas and Brake pedals.
   while someone is aboard. A hard crash ends the combo.
 - **Start shift** is against the clock; **Free drive** has none.
 
+## Towns
+
+| Town | Roads |
+| --- | --- |
+| Wickport | A hill grid with rounded corners and a diagonal boulevard, at dusk |
+| Cinder Coil | One road wound twice around a volcano, steep short cuts, an islet over two bridges, in the morning |
+| Marrowmere | Two round towns joined by bridges and a dirt track over the marsh, at night |
+| Uncharted | Generated: a new town with new roads, hills, rivers and light on every tap |
+
+Roads come as wide avenues, streets, narrow lanes and slippery dirt. A few are
+closed for repairs each shift, in different places; the trail routes round them.
+
+To add a town, write a function in `js/maps.js` that returns junctions, roads
+(with `via` points to bend through), a coastline, hills and districts, and list
+it in `MAPS`. Buildings, traffic, landmarks, ramps and bridges are placed for
+you, and the tests report roads that are too short, sharp, steep or close.
+
 ## Building
 
 ```bash
@@ -46,7 +63,8 @@ work on it in a desktop browser, serve that folder
 
 | File in `js/` | Job |
 | --- | --- |
-| `citymap.js` | Hills, block plan, colliders, routing (pure logic) |
+| `maps.js` | The towns, as data, and the town generator (pure logic) |
+| `citymap.js` | Turns a town into land, roads, colliders and routes (pure logic) |
 | `vehicle.js` | Cab handling (pure logic): speed, grip and gravity live here |
 | `rules.js` | Money, clocks, ranks (pure logic): balance lives here |
 | `people.js` | Invents passengers: name, story and matching look (pure logic) |

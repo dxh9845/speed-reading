@@ -1,51 +1,48 @@
 // Cars that mostly obey the rules, and pedestrians with excellent reflexes.
 import * as T from '../vendor/three.min.js';
-import { N, S, ROAD, LANE, HALF, node, heightAt, baseHeight, rng } from './citymap.js';
+import { heightAt, baseHeight, pose, landAt, rng } from './citymap.js';
 import { trafficGeometries, vertexLambert } from './models.js';
 import { inventWalker } from './people.js';
 import { figureGeometry } from './figure.js';
 
-const DIR = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // +z, +x, -z, -x as [dx, dz]
 const COLORS = ['#7fb7d6', '#f2d3b1', '#9ad1a8', '#d98ab0', '#b9a3e3', '#f0a070', '#e8e4f0', '#6f86c9'];
-const HP = Math.PI / 2, M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), ONE = new T.Vector3(1, 1, 1), SIZE = new T.Vector3(), E = new T.Euler();
+const M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), ONE = new T.Vector3(1, 1, 1), SIZE = new T.Vector3(), E = new T.Euler();
 
-export function createTraffic(scene, count = 54, walkers = 70) {
+export function createTraffic(scene, city, walkers = 70) {
+  const count = Math.round(Math.min(60, city.edges.reduce((s, e) => s + e.len, 0) / 125));
   const R = rng(77), geos = trafficGeometries(), cars = [], people = [];
   const meshes = geos.map(g => { const m = new T.InstancedMesh(g, vertexLambert(), count); m.count = 0; m.frustumCulled = false; scene.add(m); return m; });
   // A dozen different walkers each launch, a few of each.
   const KINDS = 12, crowd = Array.from({ length: KINDS }, () => { const l = inventWalker(), m = new T.InstancedMesh(figureGeometry(l, false).body, vertexLambert(), Math.ceil(walkers / KINDS)); m.size = l.height; m.frustumCulled = false; scene.add(m); return m; });
 
-  const inside = (i, j) => i >= 0 && j >= 0 && i < N && j < N;
-  const exits = (i, j, d) => [d, (d + 1) % 4, (d + 3) % 4].filter(k => inside(i + DIR[k][0], j + DIR[k][1]));
-  // Right of travel for direction (dx, dz) is (-dz, dx).
-  const lane = (c, i, j, d, s) => {
-    const [dx, dz] = DIR[d];
-    return [node(i) + dx * s - dz * LANE, node(j) + dz * s + dx * LANE];
+  // A car is on road `e`, heading `dir` along it, `s` metres from where it joined.
+  const enter = (e, dir) => (dir > 0 ? e.cutA : e.cutB) + 0.5, leave = (e, dir) => e.len - (dir > 0 ? e.cutB : e.cutA) - 0.5;
+  const lane = (e, dir, s) => {
+    const p = pose(e, dir > 0 ? s : e.len - s), tx = p.tx * dir, tz = p.tz * dir;
+    return { x: p.x - tz * e.w / 2, z: p.z + tx * e.w / 2, tx, tz };
   };
-  function plan(c) {
-    const ni = c.i + DIR[c.d][0], nj = c.j + DIR[c.d][1], o = exits(ni, nj, c.d);
-    c.next = o[Math.floor(R() * o.length)];
+  function plan(c) {                          // choose the next road and shape the turn into it
+    const v = c.dir > 0 ? c.e.b : c.e.a, all = city.nodes[v].ends.filter(q => q.e !== c.e), open = all.filter(q => !q.e.closed);
+    c.next = (open.length ? open : all.length ? all : city.nodes[v].ends)[Math.floor(R() * (open.length || all.length || 1))];
+    const a = lane(c.e, c.dir, leave(c.e, c.dir)), b = lane(c.next.e, c.next.dir, enter(c.next.e, c.next.dir)), k = a.tx * b.tz - a.tz * b.tx, u = ((b.x - a.x) * b.tz - (b.z - a.z) * b.tx) / k;
+    const m = Math.abs(k) > 0.15 && u > 0 && u < 60 ? { x: a.x + a.tx * u, z: a.z + a.tz * u } : { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    c.q = [a, m, b]; c.bend = a.tx * b.tx + a.tz * b.tz < 0.9;
+    c.turnLen = Math.max(1, (Math.hypot(b.x - a.x, b.z - a.z) + Math.hypot(m.x - a.x, m.z - a.z) + Math.hypot(b.x - m.x, b.z - m.z)) / 2);
+  }
+  function settle(c) {                        // drop a car somewhere sensible
+    do c.e = city.edges[Math.floor(R() * city.edges.length)]; while (c.e.closed);
+    c.dir = R() < 0.5 ? 1 : -1; const a = enter(c.e, c.dir), b = leave(c.e, c.dir); c.s = a + R() * (b - a); c.turn = 0; c.ox = c.oz = c.or = c.bump = c.lift = c.vl = 0; plan(c); track(c); c.y = baseHeight(c.x, c.z);
+  }
+  function track(c) {
+    if (c.turn > 0) {
+      const [a, m, b] = c.q, t = Math.min(1, c.turn / c.turnLen), u = 1 - t;
+      c.x = u * u * a.x + 2 * u * t * m.x + t * t * b.x; c.z = u * u * a.z + 2 * u * t * m.z + t * t * b.z;
+      const dx = u * (m.x - a.x) + t * (b.x - m.x), dz = u * (m.z - a.z) + t * (b.z - m.z); if (Math.hypot(dx, dz) > 0.05) c.heading = Math.atan2(dx, dz);
+    } else { const p = lane(c.e, c.dir, c.s); c.x = p.x; c.z = p.z; c.heading = Math.atan2(p.tx, p.tz); }
   }
   for (let k = 0; k < count; k++) {
-    let i, j, d;
-    do { i = Math.floor(R() * N); j = Math.floor(R() * N); d = Math.floor(R() * 4); } while (!inside(i + DIR[d][0], j + DIR[d][1]));
-    const type = k % 3, c = { type, slot: meshes[type].count++, i, j, d, s: ROAD + R() * (S - ROAD * 2), turn: 0, speed: 0, cruise: 9 + R() * 4, bump: 0, hx: 0, hz: 0, spin: 0, lift: 0, wait: 0, passed: 0, heading: 0, x: 0, z: 0, y: 0 };
-    meshes[type].setColorAt(c.slot, new T.Color(COLORS[Math.floor(R() * COLORS.length)]));
-    plan(c); track(c); cars.push(c);
-  }
-
-  function track(c) {
-    let x, z, h;
-    if (c.turn > 0) {
-      const ni = c.i + DIR[c.d][0], nj = c.j + DIR[c.d][1], t = Math.min(1, c.turn / c.turnLen), a = lane(c, c.i, c.j, c.d, S - ROAD), b = lane(c, ni, nj, c.next, ROAD);
-      if (c.d === c.next) { x = a[0] + (b[0] - a[0]) * t; z = a[1] + (b[1] - a[1]) * t; h = Math.atan2(...DIR[c.d]); }
-      else {
-        const m = DIR[c.d][0] ? [b[0], a[1]] : [a[0], b[1]], u = 1 - t;
-        x = u * u * a[0] + 2 * u * t * m[0] + t * t * b[0]; z = u * u * a[1] + 2 * u * t * m[1] + t * t * b[1];
-        h = Math.atan2(u * (m[0] - a[0]) + t * (b[0] - m[0]), u * (m[1] - a[1]) + t * (b[1] - m[1]));
-      }
-    } else { [x, z] = lane(c, c.i, c.j, c.d, c.s); h = Math.atan2(...DIR[c.d]); }
-    c.x = x; c.z = z; c.heading = h;
+    const type = k % 3, c = { type, slot: meshes[type].count++, speed: 0, cruise: 9 + R() * 4, hx: 0, hz: 0, spin: 0, wait: 0, passed: 0, heading: 0 };
+    meshes[type].setColorAt(c.slot, new T.Color(COLORS[Math.floor(R() * COLORS.length)])); settle(c); cars.push(c);
   }
 
   function stepCar(c, dt, cab) {
@@ -58,7 +55,7 @@ export function createTraffic(scene, count = 54, walkers = 70) {
       const k = Math.exp(-1.6 * dt); c.ox *= k; c.oz *= k; c.or *= k;
       if (Math.hypot(c.ox, c.oz) < 0.05) c.ox = c.oz = c.or = 0;
     }
-    let want = c.bump > 0 ? 0 : c.turn > 0 && c.next !== c.d ? 6 : c.cruise;
+    let want = c.bump > 0 ? 0 : c.turn > 0 && c.bend ? 6 : c.cruise;
     const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
     const ahead = (o, same) => {
       const dx = o.x - c.x, dz = o.z - c.z, f = dx * fx + dz * fz;
@@ -74,31 +71,25 @@ export function createTraffic(scene, count = 54, walkers = 70) {
     c.speed += Math.max(-24 * dt, Math.min(7 * dt, want - c.speed));
     if (c.turn > 0) {
       c.turn += c.speed * dt;
-      if (c.turn >= c.turnLen) { c.i += DIR[c.d][0]; c.j += DIR[c.d][1]; c.d = c.next; c.s = ROAD + c.turn - c.turnLen; c.turn = 0; plan(c); }
-    } else if ((c.s += c.speed * dt) >= S - ROAD) {
-      const right = c.next === (c.d + 3) % 4;
-      c.turnLen = c.next === c.d ? ROAD * 2 : right ? 7.2 : 21; c.turn = 0.01;
-    }
+      if (c.turn >= c.turnLen) { c.e = c.next.e; c.dir = c.next.dir; c.s = enter(c.e, c.dir) + c.turn - c.turnLen; c.turn = 0; plan(c); }
+    } else if ((c.s += c.speed * dt) >= leave(c.e, c.dir)) c.turn = 0.01;
     track(c); c.x += c.ox; c.z += c.oz; c.y = heightAt(c.x, c.z) + c.lift;
   }
-  for (const c of cars) c.ox = c.oz = c.or = c.vl = 0;
 
   for (let k = 0; k < walkers; k++) {
-    const i = Math.floor(R() * (N - 1)), j = Math.floor(R() * (N - 1));
-    people.push({ i, j, s: R() * 4, v: (R() < 0.5 ? -1 : 1) * (1 + R()) / (S - 22), hop: 0, face: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 });
+    const e = city.edges[Math.floor(R() * city.edges.length)], a = e.cutA + 2, b = Math.max(a + 2, e.len - e.cutB - 2);
+    people.push({ e, a, b, side: (R() < 0.5 ? -1 : 1) * (e.w + 2.1), s: a + R() * (b - a), v: (R() < 0.5 ? -1 : 1) * (1 + R()), hop: 0, face: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 });
   }
   function stepPerson(p, dt, cab, on) {
-    p.s = (p.s + p.v * dt + 4) % 4;
-    const e = Math.floor(p.s), t = (p.s - e) * (S - 22) + 11, x0 = node(p.i), z0 = node(p.j);
-    const [x, z] = [[t, 11], [S - 11, t], [S - t, S - 11], [11, S - t]][e];
-    p.face = [HP, 0, -HP, Math.PI][e] + (p.v < 0 ? Math.PI : 0);
-    p.x = x0 + x + p.ox; p.z = z0 + z + p.oz;
+    p.s += p.v * dt; if (p.s < p.a || p.s > p.b) { p.v = -p.v; p.s = Math.max(p.a, Math.min(p.b, p.s)); }
+    const o = pose(p.e, p.s), d0 = Math.sign(p.v); p.face = Math.atan2(o.tx * d0, o.tz * d0);
+    p.x = o.x - o.tz * p.side + p.ox; p.z = o.z + o.tx * p.side + p.oz;
     const dx = p.x - cab.x, dz = p.z - cab.z, d = Math.hypot(dx, dz), v = Math.hypot(cab.vx, cab.vz);
     if (p.hop <= 0 && v > (cab.honk ? 1 : 6) && d < (cab.honk ? 16 : 4 + v * 0.16) && dx * cab.vx + dz * cab.vz > 0) {
       const side = Math.sign(dx * cab.vz - dz * cab.vx) || 1;   // whichever side is already closer
       p.dx = side * cab.vz / v * 9; p.dz = -side * cab.vx / v * 9; p.hop = 0.6; if (d < 7) on('dodge');
     }
-    if (p.hop > 0) { p.hop -= dt; p.ox += p.dx * dt; p.oz += p.dz * dt; }
+    if (p.hop > 0) { p.hop -= dt; if (landAt(city, p.x + p.dx * dt, p.z + p.dz * dt) > 1) { p.ox += p.dx * dt; p.oz += p.dz * dt; } }
     else { const k = Math.exp(-0.9 * dt); p.ox *= k; p.oz *= k; }
   }
 
@@ -118,6 +109,8 @@ export function createTraffic(scene, count = 54, walkers = 70) {
 
   return {
     cars, people, draw,
+    /** After roadworks move: nobody should be parked behind a barrier. */
+    reroute() { for (const c of cars) c.e.closed ? settle(c) : c.turn > 0 || plan(c); },
     step(dt, cab, on) {
       for (const c of cars) stepCar(c, dt, cab);
       for (const p of people) stepPerson(p, dt, cab, on);

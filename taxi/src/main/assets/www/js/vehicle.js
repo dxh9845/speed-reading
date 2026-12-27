@@ -1,5 +1,5 @@
 // The cab's handling. Arcade rules: grip is a dial, not a simulation.
-import { heightAt, collide } from './citymap.js';
+import { heightAt, collide, gripAt } from './citymap.js';
 
 export const MAX = 34, BOOST_MAX = 48, GRAVITY = 21;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,8 +34,9 @@ export function stepCab(c, input, dt, city, on = () => {}) {
     const slope = (heightAt(c.x + fx, c.z + fz) - heightAt(c.x - fx, c.z - fz)) / 2;
     if (Math.abs(f) > 1 || Math.abs(slope) > 0.3) f -= clamp(slope, -0.4, 0.4) * 9 * dt;
 
+    if ((c.feel = (c.feel || 0) - dt) <= 0) { c.feel = 0.1; c.grip = gripAt(city, c.x, c.z); }
     c.drifting = !!input.drift && f > 11;
-    l *= Math.exp(-(c.drifting ? 1.5 : 8.5) * dt);
+    l *= Math.exp(-(c.drifting ? 1.5 : 8.5) * (c.grip || 1) * dt);
     if (c.drifting) f -= Math.abs(l) * 0.12 * dt * 10;
   }
   const bite = clamp(f / 9, -1, 1) * (c.drifting ? 2.75 : 1.95) * (1 - 0.32 * clamp(f / BOOST_MAX, 0, 1));

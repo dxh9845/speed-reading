@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Lantern Cab</title>
-<meta name="claude:search" content="Lantern Cab is a 3D arcade taxi driving game set in a hilly harbour town at dusk. You pick up odd passengers, drift, jump ramps and squeeze past traffic for tips, and race the clock to landmarks. Touch, keyboard and gamepad controls. Open-world driving, score attack, time attack.">
+<meta name="claude:search" content="Lantern Cab is a 3D arcade taxi driving game across several towns, from a hilly harbour grid to a volcano island and a generated town with new roads each time. You pick up odd passengers, drift, jump ramps and squeeze past traffic for tips, and race the clock to landmarks. Touch, keyboard and gamepad controls. Open-world driving, score attack, time attack.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -33,9 +33,10 @@
 </div>
 
 <section id="menu" class="panel">
-  <h1>Lantern<br>Cab</h1>
-  <p>Wickport after sundown. Everyone is late, and yours is the only cab still lit.</p>
-  <div class="go"><button id="start" class="big">Start shift</button><button id="cruise">Free drive</button></div>
+  <h1>Lantern Cab</h1>
+  <div id="maps" role="group" aria-label="Choose a town"></div>
+  <p id="blurb"></p>
+  <div class="go"><button id="start" class="big">Start shift</button><button id="cruise">Free drive</button><button id="settings">Options</button></div>
   <div class="opts"></div>
 </section>
 
@@ -45,6 +46,7 @@
   <div class="opts"></div>
   <ul class="how">
     <li>Stop inside a ring to pick someone up, then follow the lantern trail.</li>
+    <li>Roadworks move every shift. The trail avoids them, but nobody will stop you smashing through.</li>
     <li>Near misses, drifts and jumps build a combo. With a passenger aboard, they pay tips.</li>
     <li>Stunts also charge Glow. Hold it for a burst of speed.</li>
     <li>Stick: up is gas, down is brake, then reverse. Push further for more.</li>
