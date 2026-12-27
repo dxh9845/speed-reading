@@ -8,16 +8,17 @@ and drift, jump and squeeze past traffic for tips before the clock runs out.
 
 | | Touch | Keyboard | Gamepad |
 | --- | --- | --- | --- |
-| Steer | left pad (slide for finer control) | arrows / A D | left stick |
-| Gas | Gas pedal, higher is harder | up / W | RT (analogue) or A |
-| Brake, then reverse | Brake pedal, higher is harder | down / S | LT (analogue) or B |
+| Steer | stick left / right | arrows / A D | left stick |
+| Gas | stick up, further is harder | up / W | RT (analogue) or A |
+| Brake, then reverse | stick down | down / S | LT (analogue) or B |
 | Drift | Drift | Space | RB |
 | Glow (boost) | Glow | Shift | X |
 | Horn | Horn | H | Y |
 | Look back | Look back | C | LB |
 
-Rolling a thumb from Gas to Drift holds the throttle. The menus have steering
-sensitivity, swapped sides for left-handers, and an optional Auto gas.
+The menus have steering sensitivity, swapped sides for left-handers, an
+optional Auto gas, and a **Controls** switch that replaces the stick with a
+steering slider and analogue Gas and Brake pedals.
 
 - Stop in a ring to pick someone up. Teal is a short hop, yellow is
   cross-town, pink is a long haul.

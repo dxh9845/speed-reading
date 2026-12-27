@@ -14,19 +14,23 @@ const buzz = ms => { try { if (opt.haptics) navigator.vibrate?.(ms); } catch { /
 
 // ---- saved options ---------------------------------------------------------
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('lantern.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('lantern.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
-const opt = { autoGas: false, steering: 1, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
+const opt = { autoGas: false, steering: 1, stick: true, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
 let best = store.get('best') || 0;
 const OPTIONS = [['autoGas', 'Auto gas'], ['music', 'Music'], ['sfx', 'Sound'], ['haptics', 'Vibration'], ['lefty', 'Swap sides'], ['high', 'Shadows']];
+function layoutButton() {
+  const b = document.createElement('button'); b.textContent = `Controls: ${opt.stick ? 'stick' : 'pedals'}`;
+  b.onclick = () => { opt.stick = !opt.stick; store.set('options', opt); applyOptions(); }; return b;
+}
 function steeringButton() {
   const b = document.createElement('button'); b.textContent = `Steering: ${['gentle', 'normal', 'quick'][opt.steering]}`;
   b.onclick = () => { opt.steering = (opt.steering + 1) % 3; store.set('options', opt); applyOptions(); }; return b;
 }
 function applyOptions() {
-  body.dataset.autogas = +opt.autoGas; input.sensitivity = [0.7, 1, 1.45][opt.steering]; body.dataset.lefty = +opt.lefty; setVolumes(opt);
+  body.dataset.autogas = +opt.autoGas; body.dataset.stick = +opt.stick; input.stick = opt.stick; input.sensitivity = [0.7, 1, 1.45][opt.steering]; body.dataset.lefty = +opt.lefty; setVolumes(opt);
   document.querySelectorAll('.opts').forEach(d => d.replaceChildren(...OPTIONS.map(([k, label]) => {
     const b = document.createElement('button'); b.textContent = `${label}: ${opt[k] ? 'on' : 'off'}`;
     b.onclick = () => { opt[k] = !opt[k]; store.set('options', opt); applyOptions(); }; return b;
-  }), steeringButton()));
+  }), steeringButton(), layoutButton()));
   if (sun && sun.castShadow !== opt.high) { sun.castShadow = opt.high; renderer.shadowMap.needsUpdate = true; }
 }
 
@@ -134,9 +138,6 @@ function crash(v) {
 function step(dt) {
   time += dt;
   const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autoGas), cmd = locked ? { steer: 0, gas: false, brake: false } : raw, was = cab.boosting;
-  // While stopping for someone, brake should hold the cab, not reverse out of the ring.
-  const inRing = target && Math.hypot(target.x - cab.x, target.z - cab.z) < 7;
-  if (cmd.brake && inRing && cab.speed <= 0.5) { cab.vx *= 0.8; cab.vz *= 0.8; cmd.brake = false; cmd.gas = false; }
   if (locked) { cab.vx *= Math.exp(-14 * dt); cab.vz *= Math.exp(-14 * dt); }
   if (G.mode === 'free') cab.glow = Math.min(1, cab.glow + dt * 0.05);
   if (raw.horn && !cab.honk) play('horn'); cab.honk = !!raw.horn; lookBack = !!raw.look; throttle = cmd.gas;
@@ -293,7 +294,7 @@ function drawHud(dt) {
   put('#cash b', `$${G.cash}`); put('#clock', G.mode === 'free' ? '∞' : String(Math.ceil(G.clock))); $('#clock').classList.toggle('low', G.mode === 'shift' && G.clock < 10);
   $('#glow').style.strokeDasharray = `${cab.glow * 100} 100`; $('#combo').hidden = combo.count < 2; put('#combo', `Combo ${combo.count}, tips ×${combo.mult}`);
   if (G.ride) { put('#fare em', G.mode === 'free' ? '' : String(Math.ceil(G.ride.left))); $('#fare .bar i').style.transform = `scaleX(${G.ride.left / G.ride.wait})`; $('#fare .bar i').style.background = G.ride.left / G.ride.wait > 0.3 ? '#3fe0c5' : '#ff6b57'; }
-  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : 'Press Gas to drive, higher on the pedal for more. Brake inside a glowing ring to pick someone up');
+  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : `${opt.stick ? 'Push the stick up to drive, down to brake.' : 'Press Gas to drive, higher for more.'} Stop in a glowing ring to pick someone up`);
   if (G.ride && !shown.ride) { hintFor = 6; } shown.ride = !!G.ride;
   const g = mapCtx; g.clearRect(0, 0, 264, 264); g.drawImage(mapBase, 0, 0);
   if (G.ride) {

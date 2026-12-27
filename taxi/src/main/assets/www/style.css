@@ -38,7 +38,15 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #steer div { position: absolute; left: calc(var(--l) + 8px); bottom: calc(var(--b) + 12px); width: 184px; height: 84px; border-radius: 42px; background: #2f255080; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
 #steer i { width: 62px; height: 62px; border-radius: 50%; background: var(--cream); opacity: .92; }
 #steer s { width: 0; border: 11px solid #0000; border-right-color: var(--cream); border-left: 0; }
-#steer s:last-child { border: 11px solid #0000; border-left-color: var(--cream); border-right: 0; }
+#steer s:nth-of-type(3) { border: 11px solid #0000; border-left-color: var(--cream); border-right: 0; }
+#steer s:nth-of-type(2), #steer s:nth-of-type(4) { display: none; }
+[data-stick='1'] #steer { height: 72%; }
+[data-stick='1'] #steer div { width: 168px; height: 168px; border-radius: 50%; padding: 0; justify-content: center; }
+[data-stick='1'] #steer i { width: 68px; height: 68px; }
+[data-stick='1'] #steer s { position: absolute; display: block; }
+[data-stick='1'] #steer s:nth-of-type(1) { left: 12px; } [data-stick='1'] #steer s:nth-of-type(3) { right: 12px; }
+#steer s:nth-of-type(2) { top: 12px; border: 11px solid #0000; border-bottom-color: var(--cream); border-top: 0; }
+#steer s:nth-of-type(4) { bottom: 12px; border: 11px solid #0000; border-top-color: var(--cream); border-bottom: 0; }
 #pedals { position: absolute; right: var(--r); bottom: var(--b); width: 276px; height: 200px; pointer-events: none; }
 #pedals button { position: absolute; width: 82px; height: 82px; padding: 0; border-radius: 50%; font-size: 15px; pointer-events: auto; touch-action: none; background: #fff0d9e0; }
 #pedals button.on { transform: scale(.94); background: var(--lamp); }
@@ -58,7 +66,12 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #pedals circle { fill: none; stroke: #ffffff30; stroke-width: 8; }
 #glow { stroke: var(--lamp); stroke-dasharray: 0 100; }
 [data-lefty='1'] #steer { left: auto; right: 0; } [data-lefty='1'] #steer div { left: auto; right: calc(var(--r) + 8px); }
+[data-stick='1'] #pedals .lever { display: none; }
+[data-stick='1'] #pedals [data-pedal=drift] { right: 0; bottom: 0; width: 104px; height: 104px; font-size: 18px; }
+[data-stick='1'] #pedals .boost { right: 114px; bottom: 0; width: 92px; height: 92px; }
+[data-stick='1'] #extras { left: auto; right: var(--r); bottom: calc(var(--b) + 116px); }
 [data-lefty='1'] #extras { left: auto; right: calc(var(--r) + 8px); }
+[data-stick='1'][data-lefty='1'] #extras { right: auto; left: var(--l); }
 [data-lefty='1'] #pedals { right: auto; left: var(--l); }
 
 .panel { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; justify-content: center; align-items: flex-start; gap: 14px; padding: var(--t) calc(var(--r) + 12px) var(--b) calc(var(--l) + 28px); overflow: auto; touch-action: pan-y; }
@@ -81,6 +94,8 @@ body:not([data-state=load]) #loading { display: none; }
   #menu { background: linear-gradient(#2f2550d9, #2f255066 60%, #2f2550b0); } #map { width: 92px; height: 92px; } #pause { right: var(--r); top: calc(var(--t) + 100px); }
   #cash b { font-size: 24px; } #clock { font-size: 36px; } #fare { top: calc(var(--t) + 156px); width: 88vw; } #combo { top: calc(var(--t) + 56px); }
   #steer div { width: 140px; height: 76px; padding: 0 12px; } #steer i { width: 48px; height: 48px; } #pedals { width: 176px; height: 250px; } #pedals .gas { height: 140px; width: 82px; } #pedals [data-pedal=brake] { right: 92px; width: 82px; } #pedals [data-pedal=drift], [data-autogas='1'] #pedals [data-pedal=drift] { right: 0; bottom: 150px; } #pedals .boost, [data-autogas='1'] #pedals .boost { right: 92px; bottom: 114px; }
+  [data-stick='1'] #steer div { width: 158px; height: 158px; padding: 0; } [data-stick='1'] #steer i { width: 64px; height: 64px; }
+  [data-stick='1'] #pedals [data-pedal=drift] { right: 0; bottom: 0; width: 92px; height: 92px; } [data-stick='1'] #pedals .boost { right: 98px; bottom: 0; width: 76px; height: 76px; }
   #extras { bottom: calc(var(--b) + 100px); } #extras button { padding: 0 10px; } #hint { padding: 0 12px; bottom: 262px; }
 }
 @media (max-height: 420px) and (min-width: 521px) { .panel { gap: 10px; } .how { font-size: 14px; } #map { width: 104px; height: 104px; } #pause { right: calc(var(--r) + 114px); } #clock { font-size: 38px; } #fare { top: calc(var(--t) + 42px); } }
