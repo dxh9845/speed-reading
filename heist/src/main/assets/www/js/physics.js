@@ -46,16 +46,13 @@ export function floorAt(x, y, z, boxes, r = 0.1) {
 
 // Distance along a ray to the first box, or max. Direction must be unit length.
 export function raycast(ox, oy, oz, dx, dy, dz, max, boxes) {
+  const ix = 1 / (dx || 1e-9), iy = 1 / (dy || 1e-9), iz = 1 / (dz || 1e-9);
   let best = max;
-  for (const b of boxes) {
-    let t0 = 0, t1 = best;
-    for (const [o, d, lo, hi] of [[ox, dx, b.x0, b.x1], [oy, dy, b.y0, b.y1], [oz, dz, b.z0, b.z1]]) {
-      if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) { t0 = 1; t1 = 0; break; } continue; }
-      let a = (lo - o) / d, c = (hi - o) / d;
-      if (a > c) [a, c] = [c, a];
-      t0 = Math.max(t0, a); t1 = Math.min(t1, c);
-      if (t0 > t1) break;
-    }
+  for (let k = 0; k < boxes.length; k++) {
+    const b = boxes[k];
+    const xa = (b.x0 - ox) * ix, xb = (b.x1 - ox) * ix, ya = (b.y0 - oy) * iy, yb = (b.y1 - oy) * iy, za = (b.z0 - oz) * iz, zb = (b.z1 - oz) * iz;
+    const t0 = Math.max(0, Math.min(xa, xb), Math.min(ya, yb), Math.min(za, zb));
+    const t1 = Math.min(best, Math.max(xa, xb), Math.max(ya, yb), Math.max(za, zb));
     if (t0 <= t1 && t0 < best) best = t0;
   }
   return best;

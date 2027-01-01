@@ -37,6 +37,9 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .sneak{width:76px;height:76px;right:calc(104px + var(--r));bottom:calc(108px + var(--b));background:var(--cream)}.sneak.lit{background:#57d6c4}
 .smoke{width:60px;height:60px;right:calc(22px + var(--r));bottom:calc(138px + var(--b));background:#c8d6d4}
 .smoke svg{width:30px;fill:var(--ink)}.smoke b{position:absolute;right:-4px;top:-6px;background:var(--ink);color:var(--cream);border-radius:20px;padding:3px 7px;font-size:14px}
+#lit{font-size:14px;padding:2px 10px;border-radius:20px;background:#f2b632;color:var(--ink);text-shadow:none}#lit.dark{background:#10222acc;color:#8fe0d8}#lit:empty{display:none}
+#sense{position:absolute;left:50%;top:50%}#sense div{position:absolute;width:0;height:0}#sense i{position:absolute;bottom:min(21vmin,150px);left:0;height:22px;translate:-50% 0;border-top:7px solid #ffc14d;border-radius:50%;filter:drop-shadow(0 2px 0 var(--ink))}
+.toss{width:56px;height:56px;right:calc(192px + var(--r));bottom:calc(112px + var(--b));background:#c8d6d4}.toss svg{width:32px;fill:var(--ink)}.sneak.dodge{background:#8fc7ff}
 .act{right:calc(222px + var(--r));bottom:calc(30px + var(--b));min-width:104px;height:56px;padding:0 20px;border-radius:30px;background:#57d6c4;font-size:20px;animation:nudge 1s infinite}
 @keyframes nudge{50%{scale:1.06}}
 body.calm .pads,body.calm #goal,body.calm:not(.spy) #marks,body.calm #stick{display:none}body.spy #hud{z-index:1}
@@ -74,7 +77,8 @@ label{display:flex;align-items:center;gap:14px;margin:10px 0 18px}input[type=ran
 .menu button:disabled{opacity:.55}
 body:is([data-scheme=swipe],[data-scheme=thumb]) :is(.jump,.sneak){display:none}
 body:is([data-scheme=swipe],[data-scheme=thumb]) .hit{right:calc(28px + var(--r));bottom:calc(28px + var(--b));width:88px;height:88px;font-size:20px}
+body:is([data-scheme=swipe],[data-scheme=thumb]) .toss{right:calc(100px + var(--r));bottom:calc(136px + var(--b))}
 body:is([data-scheme=swipe],[data-scheme=thumb]) .act{right:calc(132px + var(--r));bottom:calc(44px + var(--b))}
 @media(max-height:430px){.card{padding:12px 20px 16px}h2{font-size:27px}.list{font-size:14px;gap:4px 24px}.list b{font-size:17px}.stats b{font-size:28px}.schemes button{padding:8px 10px;font-size:13px}.schemes svg{max-height:56px}.ware{padding:5px 0;font-size:14px}.ware button{min-height:44px}.card p{font-size:14px}label{margin:2px 0 8px}}
-@media(orientation:portrait){.schemes svg{height:52px}.schemes button{padding:8px 12px}#goal{max-width:72vw}.act{right:calc(22px + var(--r));bottom:calc(216px + var(--b))}.top{flex-wrap:wrap;gap:4px 12px}#goal{top:calc(56px + var(--t))}#eye{top:calc(104px + var(--t))}#clock{top:calc(140px + var(--t))}}
+@media(orientation:portrait){.toss{right:calc(192px + var(--r))}.schemes svg{height:52px}.schemes button{padding:8px 12px}#goal{max-width:72vw}.act{right:calc(22px + var(--r));bottom:calc(216px + var(--b))}.top{flex-wrap:wrap;gap:4px 12px}#goal{top:calc(56px + var(--t))}#eye{top:calc(104px + var(--t))}#clock{top:calc(140px + var(--t))}}
 @media(prefers-reduced-motion:reduce){.act,.nextTip{animation:none}}

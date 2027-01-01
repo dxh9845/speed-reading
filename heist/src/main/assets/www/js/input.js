@@ -44,6 +44,9 @@ export class Input {
       live.delete(e.pointerId);
       const tap = e.type === 'pointerup' && !f.far && performance.now() - f.t < TAP && !this.lookOnly;
       if (f.role === 'move') { this.tx = this.ty = 0; this.soft = false; stick.classList.remove('on', 'soft'); knob.style.transform = ''; }
+      // A quick flick is a dodge roll in that direction. The game ignores it unless there's danger.
+      const dx = e.clientX - f.sx, dy = e.clientY - f.sy, dl = Math.hypot(dx, dy);
+      if (this.scheme !== 'buttons' && !this.lookOnly && f.far && dl > 45 && performance.now() - f.t < 200) { this.flick = [dx / dl, -dy / dl]; this.pressed.add('dodge'); }
       if (f.jumping) this.jump = false;
       else if (tap && this.scheme === 'thumb') this.pressed.add('smart');
       else if (tap && this.scheme === 'swipe' && f.role === 'look') this.pressed.add('jump');
@@ -52,7 +55,7 @@ export class Input {
     zone.addEventListener('contextmenu', (e) => e.preventDefault());
     this.dropAll = () => { live.clear(); this.tx = this.ty = 0; this.soft = false; stick.classList.remove('on', 'soft'); knob.style.transform = ''; };
 
-    const KEYS = { Space: 'jump', KeyF: 'attack', KeyJ: 'attack', KeyE: 'action', KeyQ: 'smoke', ShiftLeft: 'sneak', KeyC: 'sneak', Escape: 'pause', KeyP: 'pause', Enter: 'next' };
+    const KEYS = { Space: 'jump', KeyF: 'attack', KeyJ: 'attack', KeyE: 'action', KeyQ: 'smoke', KeyR: 'toss', KeyX: 'dodge', ShiftLeft: 'sneak', KeyC: 'sneak', Escape: 'pause', KeyP: 'pause', Enter: 'next' };
     addEventListener('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey) return;
       this.keys.add(e.code); const a = KEYS[e.code]; if (a) this.press(a);
@@ -72,7 +75,7 @@ export class Input {
     }
   }
   setScheme(s) { this.scheme = s; this.sneak = false; this.clear(); }
-  press(a) { this.pressed.add(a); if (a === 'jump') this.jump = true; if (a === 'sneak') this.sneak = !this.sneak; }
+  press(a) { if (a === 'sneak' && this.danger) a = 'dodge'; this.pressed.add(a); if (a === 'jump') this.jump = true; if (a === 'sneak') this.sneak = !this.sneak; }
   take(a) { return this.pressed.delete(a); }
   clear() { this.keys.clear(); this.pressed.clear(); this.jump = false; this.dropAll?.(); }
   poll(dt) {
@@ -86,7 +89,7 @@ export class Input {
       x += dz(pad.axes[0]); y -= dz(pad.axes[1]);
       const px = dz(pad.axes[2]), py = dz(pad.axes[3]);
       if (px || py) { this.lookX += px * dt * 3 * this.sens; this.lookY += py * dt * 2 * this.sens; this.lastLook = performance.now(); }
-      ['jump', 'sneak', 'attack', 'action', null, 'smoke', null, null, null, 'pause'].forEach((a, i) => {
+      ['jump', 'sneak', 'attack', 'action', 'dodge', 'smoke', 'toss', null, null, 'pause'].forEach((a, i) => {
         const d = pad.buttons[i]?.pressed; if (!a) return;
         if (d && !this.pad[i]) { this.press(a); if (i === 0) this.press('next'); } else if (!d && this.pad[i] && a === 'jump') this.jump = false;
         this.pad[i] = d;

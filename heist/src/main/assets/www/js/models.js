@@ -5,9 +5,10 @@ import { Builder, shapes as S, glow, inked } from './toon.js';
 const joint = (parent, mesh, x, y, z) => { mesh.position.set(x, y, z); parent.add(mesh); return mesh; };
 const INK = 0x1b2b38, WHITE = 0xf8f1e2, TEAL = 0x1fa39a, GOLD = 0xf2b632, CORAL = 0xf0664a, LEG = 0x5b6a72;
 
+const PIVOT = 0.8; // somersaults turn about the waist
 // Wren Pica, a magpie with a hooked umbrella.
 export function makeThief() {
-  const root = new THREE.Group(), body = joint(root, new THREE.Group(), 0, 0.62, 0);
+  const root = new THREE.Group(), flip = joint(root, new THREE.Group(), 0, PIVOT, 0), body = joint(flip, new THREE.Group(), 0, 0.62 - PIVOT, 0);
   body.add(new Builder()
     .add(S.ball, INK, [0, 0.16, 0], [0.27, 0.36, 0.23]).add(S.ball, WHITE, [0, 0.07, 0.06], [0.22, 0.25, 0.2])
     .add(S.tube, 0x8c5a2b, [0, -0.06, 0.02], [0.255, 0.07, 0.235]).add(S.box, GOLD, [0, -0.06, 0.255], [0.11, 0.1, 0.04])
@@ -34,19 +35,28 @@ export function makeThief() {
   for (let k = 0; k < 8; k++) openB.add(new THREE.SphereGeometry(1, 1, 4, (k * Math.PI) / 4, Math.PI / 4, 0, Math.PI * 0.42), k & 1 ? WHITE : TEAL, [0, 0, 0.35], [0.98, 0.6, 0.98], [Math.PI / 2, 0, 0]);
   const open = openB.mesh(); open.add(new THREE.Mesh(dome.clone().scale(0.96, 0.58, 0.96).rotateX(Math.PI / 2).translate(0, 0, 0.35), new THREE.MeshBasicMaterial({ color: 0x14595a, side: THREE.BackSide })));
   brolly.add(shut, open);
-  return { root, body, head, tail, scarf, armL, armR, legL, legR, brolly, shut, open, goldMat: null };
+  // Swoosh left by a swing.
+  const arc = new THREE.RingGeometry(0.75, 1.75, 20, 1, 0, 2.5).rotateX(-Math.PI / 2), ap = arc.attributes.position, ac = [];
+  for (let i = 0; i < ap.count; i++) { const v = (Math.atan2(-ap.getZ(i), ap.getX(i)) / 2.5) ** 1.5 || 0; ac.push(v, v, v); }
+  arc.setAttribute('color', new THREE.Float32BufferAttribute(ac, 3));
+  const trail = joint(root, new THREE.Mesh(arc, new THREE.MeshBasicMaterial({ color: 0xfff0c8, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })), 0, 0.85, 0);
+  trail.visible = false;
+  return { root, flip, trail, body, head, tail, scarf, armL, armR, legL, legR, brolly, shut, open, sq: 1, sqv: 0, bank: 0, yaw: null, idle: 0 };
 }
 
 const mix = (a, b, k) => a + (b - a) * k;
 export function animateThief(m, p, dt, t) {
-  const k = Math.min(1, dt * 14), sp = Math.hypot(p.vx, p.vz);
-  const pose = { lean: 0, turn: 0, y: 0.62, headX: 0, tail: 0.25, aL: 0.15, aR: 0.15, zL: 0.25, zR: -0.25, lL: 0, lR: 0, br: 0.3 };
+  const k = Math.min(1, dt * (p.attackT > 0 || p.state === 'roll' ? 30 : 14)), sp = Math.hypot(p.vx, p.vz);
+  const pose = { lean: 0, turn: 0, y: 0.62, headX: 0, headY: 0, tail: 0.25, aL: 0.15, aR: 0.15, zL: 0.25, zR: -0.25, lL: 0, lR: 0, br: 0.3 };
   const cyc = (m.cycle = (m.cycle || 0) + dt * (p.sneak ? 7 : 2.4 + sp * 1.35)), s = Math.sin(cyc);
   const open = p.glide;
   if (p.state === 'move') {
     if (p.grounded) {
-      if (sp < 0.4) Object.assign(pose, { y: 0.62 + Math.sin(t * 2.4) * 0.012, headX: Math.sin(t * 0.8) * 0.06, lean: p.sneak ? 0.35 : 0 });
-      else if (p.sneak) Object.assign(pose, { lean: 0.55, y: 0.52 + Math.abs(s) * 0.05, headX: -0.45, aL: -1.1 + s * 0.25, aR: -0.9 - s * 0.25, lL: -s * 0.75, lR: s * 0.75, tail: 0.5, br: 0.6 });
+      m.idle = sp < 0.4 && p.attackT <= 0 ? m.idle + dt : 0;
+      const fid = m.idle % 9;
+      if (sp < 0.4 && !p.sneak && fid > 5 && fid < 7.5) Object.assign(pose, { lean: -0.05, aR: -1.35, zR: -0.3, br: t * 9 % 6.28, headX: -0.15, turn: 0.25, lL: -0.2 }); // twirls the umbrella
+      else if (sp < 0.4) Object.assign(pose, { y: 0.62 + Math.sin(t * 2.4) * 0.012, headX: Math.sin(t * 0.8) * 0.06, lean: p.sneak ? 0.35 : 0 });
+      else if (p.sneak) Object.assign(pose, { headY: Math.sin(t * 2.2) * 0.5, lean: 0.55, y: 0.52 + Math.abs(s) * 0.05, headX: -0.45, aL: -1.1 + s * 0.25, aR: -0.9 - s * 0.25, lL: -s * 0.75, lR: s * 0.75, tail: 0.5, br: 0.6 });
       else Object.assign(pose, { lean: 0.28, y: 0.6 + Math.abs(s) * 0.09, aL: s * 1.05, aR: -s * 0.8, lL: -s * 1.05, lR: s * 1.05, headX: -0.15, tail: 0.1, br: 0.9 });
     } else if (open) Object.assign(pose, { aR: -3.05, zR: 0.12, aL: 0.5, lL: 0.35 + Math.sin(t * 5) * 0.12, lR: 0.6, lean: 0.12, br: 1.5, tail: 0.4 });
     else if (p.vy > 0) Object.assign(pose, { lean: 0.15, aL: -2.3, aR: -1.6, lL: -1.1, lR: 0.5, tail: -0.5, br: 0.5 });
@@ -55,45 +65,82 @@ export function animateThief(m, p, dt, t) {
   else if (p.state === 'wire') { const w = Math.abs(p.walk || 0) > 0.2 ? Math.sin(t * 9) : 0; Object.assign(pose, { turn: Math.sin(t * 2.5) * 0.08, aL: 0, aR: 0, zL: 1.45 + Math.sin(t * 3) * 0.12, zR: -1.45 + Math.sin(t * 3) * 0.12, lL: w * 0.6, lR: -w * 0.6, y: 0.6, br: 0 }); }
   else if (p.state === 'pipe') { const w = Math.sin(p.y * 4); Object.assign(pose, { aL: -2.5 + w * 0.5, aR: -2.5 - w * 0.5, lL: -0.9 - w * 0.5, lR: -0.9 + w * 0.5, headX: -0.4, zL: 0, zR: 0, br: 2.6 }); }
   else if (p.state === 'swing') Object.assign(pose, { lean: -p.ang * 0.9, aR: -3.1, aL: -2.8, zL: 0, zR: 0, lL: -0.5 - p.spin * 0.12, lR: -0.2 - p.spin * 0.12, br: -1.5, y: 0.75 });
-  if (p.attackT > 0) { const q = 1 - p.attackT / 0.38; Object.assign(pose, { aR: mix(-2.9, 0.5, q), zR: mix(0.9, -0.9, q), turn: mix(0.9, -0.9, q), lean: 0.35, br: -0.2 }); }
+  else if (p.state === 'roll') Object.assign(pose, { lean: 1.1, y: 0.5, headX: 0.9, aL: -1.7, aR: -1.7, lL: -2, lR: -2, tail: 1.2, br: 2.6 });
+  else if (p.state === 'takedown') { const q = p.actT < 0.34; Object.assign(pose, q ? { lean: 0.75, aL: -1.5, aR: -2.2, lL: -0.8, lR: 0.3, br: 0.2, headX: -0.3 } : { lean: -0.1, y: 0.78, aL: -2.6, aR: -2.9, lL: 0.3, lR: -0.5, br: 1 }); }
+  if (p.dive) Object.assign(pose, { lean: 1.5, aR: -2.9, aL: -2.6, zL: 0.2, zR: -0.2, lL: 0.4, lR: 0.15, br: 0, tail: 0.3, headX: -0.9 });
+  const atk = p.attackT > 0, q = atk ? 1 - p.attackT / p.swingLen : 0, e = 1 - (1 - Math.min(1, q * 1.5)) ** 3; // whips through, then settles
+  if (atk) Object.assign(pose, p.combo === 1 ? { aR: mix(-1.9, -1.2, e), zR: mix(1.4, -1.5, e), turn: mix(0.95, -0.9, e), lean: 0.3, br: -0.1, aL: 0.5, zL: 0.9, lL: -0.7, lR: 0.5 }
+    : p.combo === 2 ? { aR: mix(-1.3, -1.7, e), zR: mix(-1.5, 1.3, e), turn: mix(-0.95, 0.9, e), lean: 0.3, br: -0.1, aL: -0.6, zL: 1, lL: 0.5, lR: -0.7 }
+    : { aR: mix(-3.3, -0.6, e), zR: 0, turn: 0, lean: mix(-0.25, 0.75, e), br: -0.1, aL: mix(-2.8, -0.4, e), lL: -0.9, lR: 0.7, y: mix(0.85, 0.5, e) });
   if (p.hp <= 0) Object.assign(pose, { lean: -1.5, y: 0.25, aL: -1.5, aR: -1.5 });
   const to = (o, a, v, r = k) => (o.rotation[a] = mix(o.rotation[a], v, r));
-  m.body.position.y = mix(m.body.position.y, pose.y, k);
-  to(m.body, 'x', pose.lean); to(m.body, 'y', pose.turn, p.attackT > 0 ? 1 : k); to(m.head, 'x', pose.headX);
-  to(m.armL, 'x', pose.aL); to(m.armL, 'z', pose.zL); to(m.armR, 'x', pose.aR, p.attackT > 0 ? 1 : k); to(m.armR, 'z', pose.zR);
-  to(m.legL, 'x', pose.lL - pose.lean); to(m.legR, 'x', pose.lR - pose.lean); to(m.tail, 'x', pose.tail); to(m.brolly, 'x', pose.br);
+  // Springy squash and stretch: flattened by landings, drawn out by take-offs.
+  if (p.landT > (m.land || 0)) m.sqv -= 9 * p.landT / 0.26;
+  if (p.vy > 8 && !(m.vy > 8)) m.sqv += 5;
+  m.land = p.landT; m.vy = p.vy;
+  for (let n = 0; n < 2; n++) { m.sqv += ((1 - m.sq) * 320 - m.sqv * 15) * dt / 2; m.sq = Math.max(0.6, Math.min(1.35, m.sq + m.sqv * dt / 2)); }
+  m.root.scale.set(1 / Math.sqrt(m.sq), m.sq, 1 / Math.sqrt(m.sq));
+  // Somersault on double jumps, bounces and rolls; lean into turns.
+  const spin = p.flipT > 0 && p.state === 'move' && !p.glide ? 1 - p.flipT / 0.5 : p.state === 'roll' ? 1 - p.rollT / 0.4 : atk && p.combo === 3 && !p.grounded ? q : 0;
+  m.flip.rotation.x = spin > 0 ? spin * Math.PI * 2 : 0;
+  const dy = m.yaw === null ? 0 : Math.atan2(Math.sin(p.yaw - m.yaw), Math.cos(p.yaw - m.yaw)); m.yaw = p.yaw;
+  m.bank = mix(m.bank, p.grounded && sp > 4 ? Math.max(-0.4, Math.min(0.4, -dy / Math.max(dt, 0.004) * 0.05)) : p.state === 'wire' ? Math.sin(t * 2.7) * 0.1 : 0, Math.min(1, dt * 9)); m.flip.rotation.z = m.bank;
+  m.trail.visible = atk && q < 0.75;
+  if (m.trail.visible) { m.trail.material.opacity = 0.85 * (1 - q / 0.75); m.trail.rotation.set(p.combo === 3 ? 1.35 : 0.12, p.combo === 3 ? 0 : mix(-0.9, 0.9, e) * (p.combo === 1 ? -1 : 1) - 2.7, p.combo === 3 ? 1.57 : p.combo === 1 ? 0.15 : -0.2, 'YXZ'); m.trail.scale.set(p.combo === 2 ? -1 : 1, 1, 1); }
+  m.body.position.y = mix(m.body.position.y, pose.y - PIVOT, k);
+  to(m.body, 'x', pose.lean); to(m.body, 'y', pose.turn); to(m.head, 'x', pose.headX); to(m.head, 'y', pose.headY);
+  to(m.armL, 'x', pose.aL); to(m.armL, 'z', pose.zL); to(m.armR, 'x', pose.aR); to(m.armR, 'z', pose.zR);
+  to(m.legL, 'x', pose.lL - pose.lean); to(m.legR, 'x', pose.lR - pose.lean); to(m.tail, 'x', pose.tail); to(m.brolly, 'x', pose.br, Math.min(1, k * 1.5));
   m.scarf.rotation.x = mix(m.scarf.rotation.x, Math.min(0.2, -0.9 + sp * 0.1) + p.vy * -0.04 + Math.sin(t * 11) * 0.06, k); m.scarf.rotation.y = Math.sin(t * 6) * 0.15;
   m.open.visible = open; m.shut.visible = !open;
   m.root.position.set(p.x, p.y, p.z); m.root.rotation.y = p.yaw;
-  m.root.visible = p.hurtT <= 0 || p.hp <= 0 || Math.sin(t * 40) > -0.3;
+  m.root.visible = p.state !== 'hidden' && (p.hurtT <= 0 || p.hp <= 0 || Math.sin(t * 40) > -0.3);
 }
 
-// The Baron's hounds share one set of geometry.
-let houndGeo;
-function houndParts() {
-  const COAT = 0x8e3442, FUR = 0xc08a55, DARK = 0x5d2230;
-  const b = {};
-  b.body = new Builder().add(S.taper, COAT, [0, 0.28, 0], [0.5, 1, 0.42]).add(S.taper, DARK, [0, -0.3, 0], [0.53, 0.3, 0.45]).add(S.tube, 0x3a2a22, [0, -0.02, 0], [0.5, 0.12, 0.43])
-    .add(S.low, GOLD, [0, 0.2, 0.41], [0.05, 0.05, 0.03]).add(S.low, GOLD, [0, 0.42, 0.37], [0.05, 0.05, 0.03]).add(S.box, GOLD, [0, -0.02, 0.43], [0.16, 0.14, 0.04])
-    .add(S.box, GOLD, [-0.43, 0.68, 0], [0.3, 0.07, 0.32]).add(S.box, GOLD, [0.43, 0.68, 0], [0.3, 0.07, 0.32]).geometry();
-  b.head = new Builder().add(S.ball, FUR, [0, 0.2, 0], [0.3, 0.29, 0.29]).add(S.ball, 0xe0b683, [0, 0.1, 0.28], [0.19, 0.15, 0.2]).add(S.low, 0x1a1414, [0, 0.19, 0.46], [0.075, 0.055, 0.05])
-    .add(S.ball, 0x7a4f2c, [-0.3, 0.1, -0.02], [0.08, 0.26, 0.14], [0, 0, -0.25]).add(S.ball, 0x7a4f2c, [0.3, 0.1, -0.02], [0.08, 0.26, 0.14], [0, 0, 0.25])
-    .add(S.ball, WHITE, [-0.11, 0.28, 0.24], [0.065, 0.06, 0.05]).add(S.ball, WHITE, [0.11, 0.28, 0.24], [0.065, 0.06, 0.05]).add(S.low, 0x1a1414, [-0.1, 0.27, 0.285], [0.027, 0.03, 0.02]).add(S.low, 0x1a1414, [0.1, 0.27, 0.285], [0.027, 0.03, 0.02])
-    .add(S.taper, DARK, [0, 0.53, -0.02], [0.28, 0.28, 0.28]).add(S.tube, GOLD, [0, 0.42, -0.02], [0.29, 0.05, 0.29]).add(S.box, 0x2a1a1c, [0, 0.4, 0.26], [0.34, 0.04, 0.2], [0.25, 0, 0]).geometry();
-  const arm = () => new Builder().add(S.ball, COAT, [0, -0.24, 0], [0.13, 0.33, 0.14]).add(S.ball, WHITE, [0, -0.55, 0], [0.12, 0.12, 0.12]);
+// The Baron's hounds. Each type has its own build, coat and kit, with geometry shared between guards of a type.
+const KIT = {
+  hound: { coat: 0x8e3442, dark: 0x5d2230, fur: 0xc08a55, muzzle: 0xe0b683, ear: 0x7a4f2c, w: 1 },
+  scout: { coat: 0x2f6f86, dark: 0x1f4a5c, fur: 0xb9b4ac, muzzle: 0xe8e3da, ear: 0x8a8580, w: 0.74 },
+  brute: { coat: 0x4a4458, dark: 0x2e2a3a, fur: 0x8a6f5a, muzzle: 0x3b2f2a, ear: 0x4a382c, w: 1.22 },
+  slinger: { coat: 0x6f8a3f, dark: 0x465a26, fur: 0xf0e6d2, muzzle: 0xffffff, ear: 0x2f2a28, w: 0.92 },
+};
+const houndGeo = {};
+function houndParts(type) {
+  const { coat, dark, fur, muzzle, ear, w } = KIT[type], b = {};
+  const body = new Builder().add(S.taper, coat, [0, 0.28, 0], [0.5 * w, 1, 0.42 * w]).add(S.taper, dark, [0, -0.3, 0], [0.53 * w, 0.3, 0.45 * w]).add(S.tube, 0x3a2a22, [0, -0.02, 0], [0.5 * w, 0.12, 0.43 * w])
+    .add(S.low, GOLD, [0, 0.2, 0.4 * w], [0.05, 0.05, 0.04]).add(S.low, GOLD, [0, 0.42, 0.36 * w], [0.05, 0.05, 0.04]).add(S.box, GOLD, [0, -0.02, 0.43 * w], [0.16, 0.14, 0.05])
+    .add(S.box, GOLD, [-0.43 * w, 0.68, 0], [0.3, 0.07, 0.32]).add(S.box, GOLD, [0.43 * w, 0.68, 0], [0.3, 0.07, 0.32]);
+  if (type === 'brute') body.add(S.ball, 0x9aa7ad, [0, 0.33, 0.16], [0.52, 0.46, 0.42]).add(S.ball, 0x9aa7ad, [-0.6, 0.66, 0], [0.27, 0.22, 0.27]).add(S.ball, 0x9aa7ad, [0.6, 0.66, 0], [0.27, 0.22, 0.27]).add(S.low, GOLD, [0, 0.4, 0.56], [0.12, 0.12, 0.06]);
+  if (type === 'slinger') body.add(S.box, 0x8a5a36, [0.42, -0.1, 0.08], [0.24, 0.4, 0.44]).add(S.box, 0x8a5a36, [0, 0.3, 0.02], [0.12, 1.15, 0.82], [0, 0, 0.75]).add(S.low, 0x9aa7ad, [0.42, 0.14, 0.1], [0.12, 0.1, 0.15]);
+  if (type === 'scout') body.add(S.tube, 0xf0664a, [0, 0.76, 0], [0.27, 0.16, 0.26]).add(S.low, GOLD, [0, 0.6, 0.3], [0.07, 0.09, 0.07]);
+  b.body = body.geometry();
+  const long = type === 'scout' ? 1.35 : 1, head = new Builder().add(S.ball, fur, [0, 0.2, 0], [0.3, 0.29, 0.29]).add(S.ball, muzzle, [0, 0.1, 0.26 * long], [type === 'brute' ? 0.25 : 0.17, 0.15, 0.2 * long]).add(S.low, 0x1a1414, [0, 0.19, 0.26 * long + 0.2 * long], [0.075, 0.055, 0.05])
+    .add(S.ball, WHITE, [-0.11, 0.28, 0.24], [0.065, 0.06, 0.05]).add(S.ball, WHITE, [0.11, 0.28, 0.24], [0.065, 0.06, 0.05]).add(S.low, 0x1a1414, [-0.1, 0.27, 0.285], [0.027, 0.03, 0.02]).add(S.low, 0x1a1414, [0.1, 0.27, 0.285], [0.027, 0.03, 0.02]);
+  for (const q of [-1, 1]) type === 'scout' ? head.add(S.cone, ear, [q * 0.22, 0.5, -0.08], [0.1, 0.36, 0.06], [-0.3, 0, -q * 0.35]) : head.add(S.ball, ear, [q * 0.3, 0.1, -0.02], [0.08, type === 'slinger' ? 0.32 : 0.24, 0.14], [0, 0, q * 0.25]);
+  if (type === 'hound') head.add(S.taper, dark, [0, 0.53, -0.02], [0.28, 0.28, 0.28]).add(S.tube, GOLD, [0, 0.42, -0.02], [0.29, 0.05, 0.29]).add(S.box, 0x2a1a1c, [0, 0.4, 0.26], [0.34, 0.04, 0.2], [0.25, 0, 0]);
+  if (type === 'scout') head.add(S.ball, dark, [0, 0.38, -0.02], [0.27, 0.14, 0.28]).add(S.box, dark, [0, 0.37, 0.27], [0.32, 0.04, 0.22], [0.15, 0, 0]);
+  if (type === 'brute') head.add(S.ball, 0x9aa7ad, [0, 0.34, -0.03], [0.33, 0.24, 0.33]).add(S.cone, GOLD, [0, 0.66, -0.03], [0.08, 0.26, 0.08]).add(S.cone, WHITE, [-0.1, 0.05, 0.42], [0.03, 0.1, 0.03]).add(S.cone, WHITE, [0.1, 0.05, 0.42], [0.03, 0.1, 0.03]);
+  if (type === 'slinger') head.add(S.tube, dark, [0, 0.43, 0], [0.44, 0.04, 0.44]).add(S.taper, coat, [0, 0.53, 0], [0.25, 0.2, 0.25]).add(S.cone, CORAL, [0.2, 0.66, -0.05], [0.04, 0.3, 0.04], [0, 0, -0.4]);
+  b.head = head.geometry();
+  const arm = () => new Builder().add(S.ball, coat, [0, -0.24, 0], [0.13 * w, 0.33, 0.14 * w]).add(S.ball, WHITE, [0, -0.55, 0], [0.12, 0.12, 0.12]);
   b.armL = arm().add(S.box, 0x2c4a50, [0, -0.72, 0.08], [0.2, 0.26, 0.2]).add(S.box, 0xffe9b0, [0, -0.72, 0.19], [0.13, 0.17, 0.02]).add(S.cone, GOLD, [0, -0.55, 0.08], [0.15, 0.12, 0.15]).geometry();
-  b.armR = arm().add(S.tube, 0x3a2a22, [0, -0.58, 0.3], [0.05, 0.8, 0.05], [Math.PI / 2, 0, 0]).geometry();
-  b.leg = new Builder().add(S.tube, 0x33475a, [0, -0.15, 0], [0.13, 0.34, 0.13]).add(S.ball, 0x1f1714, [0, -0.36, 0.06], [0.15, 0.11, 0.23]).geometry();
+  const R = arm();
+  if (type === 'brute') R.add(S.tube, 0x6b4a34, [0, -0.58, 0.45], [0.05, 1.1, 0.05], [Math.PI / 2, 0, 0]).add(S.box, 0x9aa7ad, [0, -0.58, 1], [0.34, 0.34, 0.5]);
+  else if (type === 'slinger') R.add(S.low, 0x9aa7ad, [0, -0.66, 0.06], [0.13, 0.12, 0.13]); else R.add(S.tube, 0x3a2a22, [0, -0.58, 0.3], [0.05, 0.8, 0.05], [Math.PI / 2, 0, 0]);
+  b.armR = R.geometry();
+  b.leg = new Builder().add(S.tube, 0x33475a, [0, -0.15, 0], [0.13 * w, 0.34, 0.13 * w]).add(S.ball, 0x1f1714, [0, -0.36, 0.06], [0.15 * w, 0.11, 0.23]).geometry();
   return b;
 }
-export function makeHound(range) {
-  houndGeo ||= houndParts();
-  const g = houndGeo, root = new THREE.Group(), body = joint(root, inked(g.body), 0, 0.85, 0);
-  const rig = { root, body, head: joint(body, inked(g.head), 0, 0.78, 0.03), armL: joint(body, inked(g.armL), 0.52, 0.62, 0), armR: joint(body, inked(g.armR), -0.52, 0.62, 0), legL: joint(root, inked(g.leg), 0.2, 0.44, 0), legR: joint(root, inked(g.leg), -0.2, 0.44, 0) };
-  // Lantern light: a fan on the floor showing exactly what the guard can see, plus a soft beam.
+const starGeo = new THREE.OctahedronGeometry(0.09, 0), starMat = new THREE.MeshBasicMaterial({ color: 0xffe08a, fog: false });
+export function makeHound(range, type = 'hound', size = 1) {
+  const g = (houndGeo[type] ||= houndParts(type)), w = KIT[type].w, root = new THREE.Group(), fig = joint(root, new THREE.Group(), 0, 0, 0), body = joint(fig, inked(g.body), 0, 0.85, 0);
+  fig.scale.setScalar(size);
+  const rig = { root, fig, size, body, head: joint(body, inked(g.head), 0, 0.78, 0.03), armL: joint(body, inked(g.armL), 0.52 * w, 0.62, 0), armR: joint(body, inked(g.armR), -0.52 * w, 0.62, 0), legL: joint(fig, inked(g.leg), 0.2 * w, 0.44, 0), legR: joint(fig, inked(g.leg), -0.2 * w, 0.44, 0), sq: 1, sqv: 0 };
+  rig.stars = joint(root, new THREE.Group(), 0, 1, 0); for (let k = 0; k < 4; k++) joint(rig.stars, new THREE.Mesh(starGeo, starMat), Math.cos(k * 1.57) * 0.45, 0, Math.sin(k * 1.57) * 0.45);
+  // Lantern light: a fan on the floor showing how far the guard can see someone in good light, plus a soft beam.
   const fan = new THREE.CircleGeometry(range, 20, Math.PI / 2 - 0.62, 1.24).rotateX(-Math.PI / 2).rotateY(Math.PI);
   const fade = []; const a = fan.attributes.position;
-  for (let i = 0; i < a.count; i++) { const v = 1 - Math.hypot(a.getX(i), a.getZ(i)) / range; fade.push(v * 0.9 + 0.12, v * 0.9 + 0.12, v * 0.9 + 0.12); }
+  for (let i = 0; i < a.count; i++) { const v = (1 - Math.hypot(a.getX(i), a.getZ(i)) / range) * 0.9 + 0.12; fade.push(v, v, v); }
   fan.setAttribute('color', new THREE.Float32BufferAttribute(fade, 3));
   rig.lampMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffc85a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
   rig.fan = joint(root, new THREE.Mesh(fan, rig.lampMat), 0, 0.09, 0);
@@ -101,22 +148,37 @@ export function makeHound(range) {
   const bc = []; const bp = beam.attributes.position; for (let i = 0; i < bp.count; i++) { const v = Math.max(0, 0.45 - bp.getZ(i) / len * 0.45); bc.push(v, v, v); }
   beam.setAttribute('color', new THREE.Float32BufferAttribute(bc, 3));
   rig.beam = joint(root, new THREE.Mesh(beam, rig.lampMat), 0.5, 0.85, 0.3);
-  rig.cycle = Math.random() * 6;
+  rig.cycle = Math.random() * 6; rig.inks = []; fig.traverse((o) => { if (o.isMesh && o.parent.isMesh) rig.inks.push(o); });
   return rig;
 }
 const CALM = new THREE.Color(0xffc85a), WARY = new THREE.Color(0xff9a3c), ANGRY = new THREE.Color(0xff3b30);
 export function animateHound(m, g, dt, t) {
-  const k = Math.min(1, dt * 10), ko = g.state === 'ko';
-  m.cycle += dt * (g.speed * 2.1 + 0.001);
-  const s = g.speed > 0.1 ? Math.sin(m.cycle) : 0, run = g.speed > 4 ? 1 : 0;
+  const k = Math.min(1, dt * 11), ko = g.state === 'ko', dizzy = g.stun > 0.45, run = g.speed > 3.2 ? 1 : 0;
+  m.cycle += dt * (g.speed * (run ? 1.75 : 2.3));
+  const s = g.speed > 0.1 ? Math.sin(m.cycle) : 0, brisk = Math.min(1, dt * 20);
   m.root.position.set(g.x, g.y, g.z); m.root.rotation.y = g.yaw;
-  m.body.rotation.x = mix(m.body.rotation.x, ko ? -1.45 : g.wind > 0 ? -0.3 : g.rest > 0.5 ? 0.5 : run * 0.22, k);
-  m.body.position.y = mix(m.body.position.y, ko ? 0.35 : 0.85 + Math.abs(s) * 0.05, k); m.body.rotation.z = s * 0.06;
-  m.head.rotation.y = g.state === 'search' ? Math.sin(t * 4) * 0.7 : g.state === 'patrol' ? Math.sin(t * 0.9 + g.x) * 0.25 : 0;
-  m.armL.rotation.x = mix(m.armL.rotation.x, ko ? 0 : -0.9, k);
-  m.armR.rotation.x = mix(m.armR.rotation.x, g.wind > 0 ? -2.8 : g.rest > 0.5 ? 0.3 : run ? -1.8 + s * 0.3 : s * 0.5, Math.min(1, dt * 16));
-  m.legL.rotation.x = ko ? -1.3 : s * (0.5 + run * 0.4); m.legR.rotation.x = ko ? -1.3 : -s * (0.5 + run * 0.4);
+  if (g.hitT > 0.25 && !(m.hit > 0.25)) m.sqv = -7;
+  if (g.startle > 0.2 && !(m.startle > 0.2)) { m.sqv = 6; m.hop = 1; }
+  m.hit = g.hitT; m.startle = g.startle; m.hop = Math.max(0, (m.hop || 0) - dt * 3.2);
+  m.sqv += ((1 - m.sq) * 260 - m.sqv * 13) * dt; m.sq = Math.max(0.65, Math.min(1.3, m.sq + m.sqv * dt));
+  m.fig.scale.set(m.size / Math.sqrt(m.sq), m.size * m.sq, m.size / Math.sqrt(m.sq)); m.fig.position.y = Math.sin(m.hop * Math.PI) * 0.35;
+  // Wind-up coils back, the swing whips forward, and a miss leaves them overbalanced.
+  const wind = g.wind > 0, swung = g.rest > 0.45 && g.alert && !wind;
+  let lean = run * 0.28, twist = s * 0.12, armR = run ? -1.2 + s * 0.6 : s * 0.55, armRz = 0, armL = -0.9 + (run ? -s * 0.3 : 0), y = 0.85 + Math.abs(s) * (run ? 0.1 : 0.05);
+  if (wind) { lean = -0.35; twist = g.throwing ? 0.9 : 0.7; armR = g.throwing ? -2.4 : -3; armRz = -0.4; y = 0.78; }
+  else if (swung) { lean = 0.65; twist = -0.7; armR = 0.1; y = 0.74; }
+  if (g.blockT > 0) { lean = -0.1; armR = -1.6; armRz = 0.9; armL = -1.7; }
+  if (dizzy) { lean = Math.sin(t * 5) * 0.16; twist = Math.cos(t * 4) * 0.3; armR = 0.3; armL = 0.2; }
+  if (g.hitT > 0) { lean = -0.55; twist = 0.5; armR = 0.9; armL = 0.7; }
+  if (ko) { lean = -1.5; twist = 0.15; armR = -2.6; armL = -2.4; y = 0.34; }
+  if (g.state === 'tend') lean = 0.35;
+  m.body.rotation.x = mix(m.body.rotation.x, lean, swung ? brisk : k); m.body.rotation.y = mix(m.body.rotation.y, twist, swung ? 1 : k); m.body.position.y = mix(m.body.position.y, y, k); m.body.rotation.z = mix(m.body.rotation.z, dizzy ? Math.sin(t * 3.4) * 0.2 : s * 0.06, k);
+  const look = g.state === 'search' ? Math.sin(t * 4) * 0.8 : g.state === 'patrol' ? (g.pause > 0 ? Math.sin(t * 2.2) * 0.55 : Math.sin(t * 0.9 + g.def.pts[0][0]) * 0.22) : 0;
+  m.head.rotation.y = mix(m.head.rotation.y, look - twist * 0.7, k); m.head.rotation.x = mix(m.head.rotation.x, run ? -0.25 : ko ? 0.3 : g.state === 'search' ? 0.2 : Math.sin(m.cycle * 2) * 0.05, k);
+  m.armL.rotation.x = mix(m.armL.rotation.x, armL, k); m.armR.rotation.x = mix(m.armR.rotation.x, armR, swung ? brisk : k); m.armR.rotation.z = mix(m.armR.rotation.z, armRz, k);
+  const stride = 0.55 + run * 0.5; m.legL.rotation.x = mix(m.legL.rotation.x, ko ? -1.4 : wind ? -0.4 : s * stride, brisk); m.legR.rotation.x = mix(m.legR.rotation.x, ko ? -1.2 : wind ? 0.5 : -s * stride, brisk);
   m.fan.visible = m.beam.visible = !ko && g.stun <= 0;
+  m.stars.visible = (ko && g.timer > 12) || dizzy; if (m.stars.visible) { m.stars.rotation.y = t * 5; m.stars.position.set(ko ? 0 : 0, ko ? 0.75 : 2.15 * m.size, ko ? -1.15 * m.size : 0); }
   m.lampMat.opacity = g.alert ? 0.26 : 0.55;
   m.lampMat.color.lerp(g.alert ? ANGRY : g.state === 'patrol' ? CALM : WARY, k);
 }
@@ -129,3 +191,5 @@ export function makeEgg() {
 export const makeFuse = () => new Builder().add(S.box, 0x3d6a74, [0, 0.8, 0], [1.1, 1.5, 0.6]).add(S.box, GOLD, [0, 0.9, 0.31], [0.8, 0.9, 0.05]).add(S.cone, CORAL, [0, 0.92, 0.35], [0.24, 0.45, 0.04]).add(S.box, GOLD, [0, 0.9, -0.31], [0.8, 0.9, 0.05]).add(S.cone, CORAL, [0, 0.92, -0.35], [0.24, 0.45, 0.04]).add(S.tube, 0x2c4a50, [0.35, 1.7, 0], [0.06, 0.5, 0.06]).add(S.tube, 0x2c4a50, [-0.35, 1.7, 0], [0.06, 0.5, 0.06]).mesh();
 export const makeFeather = () => new Builder().add(S.ball, TEAL, [0, 0.3, 0], [0.13, 0.36, 0.03], [0, 0, 0.2]).add(S.tube, WHITE, [0.03, 0.1, 0], [0.015, 0.6, 0.02], [0, 0, 0.2]).mesh();
 export const coinGeo = () => new Builder().add(S.tube, GOLD, [0, 0.45, 0], [0.22, 0.06, 0.22], [Math.PI / 2, 0, 0]).add(S.tube, 0xffe08a, [0, 0.45, 0], [0.14, 0.08, 0.14], [Math.PI / 2, 0, 0]).geometry();
+
+export const makePebble = () => new Builder().add(S.low, 0xb9c2c4, [0, 0, 0], [0.13, 0.11, 0.13]).mesh();

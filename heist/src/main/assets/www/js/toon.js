@@ -51,6 +51,18 @@ export class Builder {
     g.computeBoundingSphere();
     return g;
   }
+  // Split into square tiles, so the GPU can skip whatever is off screen.
+  tiles(size, mat) {
+    const cells = new Map(), group = new THREE.Group();
+    for (let i = 0; i < this.pos.length; i += 9) {
+      const key = Math.floor(this.pos[i] / size) + ',' + Math.floor(this.pos[i + 2] / size);
+      if (!cells.has(key)) cells.set(key, new Builder());
+      const c = cells.get(key);
+      for (const k of ['pos', 'nor', 'col']) for (let j = 0; j < 9; j++) c[k].push(this[k][i + j]);
+    }
+    for (const c of cells.values()) { const g = c.geometry(); g.deleteAttribute('hull'); group.add(new THREE.Mesh(g, mat)); }
+    return group;
+  }
   mesh(outline = true, mat = toon) { return inked(this.geometry(), outline, mat); }
 }
 export function inked(geo, outline = true, mat = toon) {
@@ -59,7 +71,7 @@ export function inked(geo, outline = true, mat = toon) {
   return m;
 }
 export const shapes = {
-  box: new THREE.BoxGeometry(1, 1, 1), ball: new THREE.SphereGeometry(1, 14, 10), low: new THREE.SphereGeometry(1, 8, 6),
+  box: new THREE.BoxGeometry(1, 1, 1), ball: new THREE.SphereGeometry(1, 12, 8), low: new THREE.SphereGeometry(1, 8, 6),
   tube: new THREE.CylinderGeometry(1, 1, 1, 10), cone: new THREE.ConeGeometry(1, 1, 10), taper: new THREE.CylinderGeometry(0.7, 1, 1, 12), pyramid: new THREE.ConeGeometry(1, 1, 4),
   ring: new THREE.TorusGeometry(1, 0.1, 6, 20),
 };

@@ -53,6 +53,11 @@ const FX = {
   prize: (t) => [74, 77, 81, 86].forEach((n, i) => tone(hz(n), t + i * 0.09, 0.35, 0.13)), fanfare: (t) => [62, 65, 69, 74, 69, 74, 77, 81].forEach((n, i) => tone(hz(n), t + i * 0.13, 0.5, 0.16, 'sawtooth', 1, 2400)),
   suspect: (t) => { tone(hz(68), t, 0.16, 0.12, 'sawtooth', 1, 1600); tone(hz(74), t + 0.14, 0.3, 0.12, 'sawtooth', 1.06, 1600); }, spotted: (t) => [62, 68, 74, 80].forEach((n) => tone(hz(n), t, 0.55, 0.12, 'sawtooth', 1, 3000)),
   shutter: (t) => { hiss(t, 0.05, 0.4, 3000); hiss(t + 0.09, 0.07, 0.3, 2000); }, zap: (t) => { tone(1600, t, 0.4, 0.14, 'sawtooth', 0.1); hiss(t, 0.35, 0.3, 2500); }, smoke: (t) => hiss(t, 0.7, 0.4, 500, 'lowpass'),
+  bounce: (t) => { tone(150, t, 0.34, 0.4, 'sine', 2.8); tone(300, t + 0.02, 0.26, 0.12, 'triangle', 2.4); hiss(t, 0.08, 0.15, 600, 'bandpass'); }, roll: (t) => hiss(t, 0.3, 0.22, 420, 'bandpass'),
+  clang: (t) => { for (const f of [820, 1240, 1870]) tone(f, t, 0.35, 0.1, 'square', 0.98, 5000); hiss(t, 0.05, 0.3, 4000); }, counter: (t) => { tone(1500, t, 0.3, 0.16, 'triangle', 0.6); tone(120, t, 0.25, 0.5, 'sine', 0.5); hiss(t, 0.1, 0.3, 2500); },
+  windup: (t) => tone(520, t, 0.16, 0.13, 'sawtooth', 1.7, 2600), whistle: (t) => { for (let k = 0; k < 3; k++) { tone(2300, t + k * 0.13, 0.11, 0.12, 'sine', 1.12); } }, glass: (t) => { for (let k = 0; k < 6; k++) tone(1800 + Math.random() * 2600, t + k * 0.035, 0.16, 0.06, 'triangle'); hiss(t, 0.2, 0.3, 4000); },
+  pebble: (t) => { tone(900, t, 0.05, 0.16, 'square', 0.7, 3000); tone(700, t + 0.1, 0.05, 0.1, 'square', 0.7, 3000); }, toss: (t) => hiss(t, 0.14, 0.12, 1600, 'bandpass'), rustle: (t) => { hiss(t, 0.16, 0.2, 1100, 'bandpass'); hiss(t + 0.12, 0.14, 0.14, 1500, 'bandpass'); }, dive: (t) => tone(900, t, 0.4, 0.1, 'triangle', 0.35),
+  slam: (t) => { tone(95, t, 0.3, 0.6, 'sine', 0.4); hiss(t, 0.2, 0.35, 500, 'lowpass'); }, swipe2: (t) => hiss(t, 0.16, 0.22, 1900, 'bandpass'), swipe3: (t) => { hiss(t, 0.26, 0.26, 1000, 'bandpass'); tone(240, t, 0.2, 0.1, 'triangle', 1.8); },
   talk: (t) => { for (let i = 0; i < 4; i++) tone(330 + Math.random() * 220, t + i * 0.07, 0.06, 0.06, 'square', 1, 1500); }, tick: (t) => tone(1200, t, 0.04, 0.08, 'square'),
 };
 export function sfx(name) { if (ac && on && ac.state === 'running' && FX[name]) FX[name](ac.currentTime); }

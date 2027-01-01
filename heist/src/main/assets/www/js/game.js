@@ -1,8 +1,8 @@
 import * as THREE from '../lib/three.module.min.js';
-import { buildLevel, removeTagged } from './level.js';
+import { buildLevel, removeTagged, lightAt } from './level.js';
 import { raycast, floorAt } from './physics.js';
 import { Player } from './player.js';
-import { makeGuards, rebuildNav } from './guards.js';
+import { makeGuards, makeNoise, rebuildNav } from './guards.js';
 import { buildCity, FOG, MOON } from './city.js';
 import { radial, toon } from './toon.js';
 import * as Model from './models.js';
@@ -40,7 +40,8 @@ let level, city, player, guards, rigs = [], thief, egg, fuses, plumes, coinMesh,
 let world; // everything rebuilt by load()
 const shadowTex = radial([[0, 'rgba(4,16,20,.75)'], [0.6, 'rgba(4,16,20,.45)'], [1, 'rgba(4,16,20,0)']]);
 const laserMat = new THREE.MeshBasicMaterial({ color: 0xff4a3a, fog: false });
-let lasers = [], shadow, signs = [];
+let lasers = [], shadow, signs = [], rocks = [], ghost, ghostAt = null;
+let stopT = 0, slowT = 0, tossCool = 0, danger = false, light = 1;
 
 // ---------- run state ----------
 let mode = 'title'; // title | play | talk | scope | panel | dead
@@ -56,8 +57,11 @@ function load() {
   city = buildCity(level, host); city.sky = host.userData.sky;
   player = new Player(level, onPlayer); guards = makeGuards(level, onGuard);
   thief = Model.makeThief(); world.add(thief.root);
-  rigs = guards.map((g) => { const m = Model.makeHound(g.range); world.add(m.root); return m; });
+  rigs = guards.map((g) => { const m = Model.makeHound(g.range, g.type, g.t.scale); world.add(m.root); return m; });
   signs = guards.map(() => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTex['?'], depthTest: false, transparent: true, fog: false })); s.scale.set(1, 1, 1); s.renderOrder = 5; world.add(s); return s; });
+  // A faint outline marks where the guards last saw you. Get away from it.
+  ghost = Model.makeThief().root; const gm = new THREE.MeshBasicMaterial({ color: 0x7fe8ff, transparent: true, opacity: 0.16, depthWrite: false, fog: false });
+  ghost.traverse((o) => { if (o.isMesh) o.material = gm; }); ghost.visible = false; world.add(ghost); ghostAt = null; rocks = [];
   egg = Model.makeEgg(); egg.position.set(level.egg.x, level.egg.y, level.egg.z); world.add(egg);
   fuses = level.fuses.map((f) => { const m = Model.makeFuse(); m.position.set(f.x, f.y, f.z); world.add(m); return { ...f, mesh: m, dead: false }; });
   plumes = level.feathers.filter((f) => !save.feathers.includes(f.id)).map((f) => { const m = Model.makeFeather(); m.position.set(f.x, f.y, f.z); world.add(m); return { ...f, mesh: m }; });
@@ -70,7 +74,7 @@ function load() {
   applyUpgrades();
 }
 const signTex = {};
-for (const [k, c] of [['?', '#ffb648'], ['!', '#ff4a3a'], ['key', '#f2b632']]) {
+for (const [k, c] of [['?', '#ffb648'], ['!', '#ff4a3a'], ['!!', '#ffffff'], ['key', '#f2b632']]) {
   const q = document.createElement('canvas'); q.width = q.height = 96; const g = q.getContext('2d'); g.lineJoin = g.lineCap = 'round';
   const path = () => { g.beginPath(); g.arc(32, 48, 15, 0, 7); g.moveTo(47, 48); g.lineTo(84, 48); g.lineTo(84, 62); g.moveTo(70, 48); g.lineTo(70, 60); };
   if (k === 'key') { for (const [w, s] of [[20, '#10222a'], [10, c]]) { g.lineWidth = w; g.strokeStyle = s; path(); g.stroke(); } }
@@ -96,13 +100,14 @@ const STAGES = [
     enter() { photosDone = []; startScope(); }, marks: () => [], update() { if (mode === 'play') startScope(); } },
   { goal: () => `Lift keys from the marked guards: ${keys} of 3`, resume: 2,
     talk: ['Got them. The alarm panel needs three keys, and three hounds on street patrol are carrying them.',
-      () => (save.scheme === 'buttons' ? 'Turn on Sneak, creep' : 'Push the stick gently to sneak, creep') + ' up behind a hound and lift from their pocket. Stay out of the lantern light. It shows exactly what they can see.',
+      () => (save.scheme === 'buttons' ? 'Turn on Sneak, creep' : 'Push the stick gently to sneak, creep') + ' up behind a hound and lift from their pocket. Stay out of their lantern light, and out of the street lamps. They barely see you in shadow.',
+      'Nosy one in the way? Toss a pebble to draw them off, or climb in a bin until they pass. You can break the lamps, too, but they will hear it.',
       "Don't whack the ones with keys. They go down on top of their pockets, and you'd have to wait for them to get up again."],
     enter() { keys = 0; for (const g of guards) if (g.def.key) { g.hasKey = true; g.lifted = 0; } },
     marks: () => guards.filter((g) => g.def.key && g.hasKey && g.awake), update() { if (keys >= 3) go(3); } },
   { goal: () => `Smash the rooftop fuse boxes: ${fuses.filter((f) => f.dead).length} of 3`, resume: 3,
     talk: ['Light fingers, as ever. Now the lasers on that skylight. They run off three rooftop fuse boxes, each with a guard.',
-      'Give each box a good whack with your umbrella. A guard who never sees you coming goes down in one, too.'],
+      'Give each box a good whack with your umbrella. The big ones in helmets block from the front: tap Whack just as they swing to counter, or dodge and hit them from behind.'],
     marks: () => fuses.filter((f) => !f.dead), update() { if (fuses.every((f) => f.dead)) go(4); } },
   { goal: 'Drop in through the museum skylight', resume: 4,
     talk: ["That's the grid down and the skylight open. Get onto the museum roof and drop in. Your umbrella will give you a soft landing."],
@@ -168,14 +173,14 @@ const SCHEMES = {
     '<circle cx="60" cy="38" r="12"/><circle class="f" cx="65" cy="32" r="5"/><path d="M28 24q32-26 64 0M84 23l8 1 1-8"/>'],
 };
 const HELP = {
-  buttons: { look: 'Left thumb steers. Drag the right side to look, even starting from a button.', jump: 'Tap Jump twice for a double jump. Hold it on the way down to glide.', sneak: 'Tap Sneak for quiet feet. Hounds hear you run.', hit: 'From behind, tap Lift for coins or Whack to knock them out.' },
-  swipe: { look: 'Left thumb steers. Drag the right side to look.', jump: 'Tap the right side to jump. Tap again in the air to double jump, and keep holding to glide.', sneak: 'Push the stick gently. The ring turns green. Hounds hear you run.', hit: 'Lift and Whack buttons appear when a target is in range.' },
-  thumb: { look: 'Drag anywhere to steer. The camera follows, or a second finger drags it.', jump: 'Keep pushing and Wren jumps gaps, glides and leaps from spires. Tap to jump yourself.', sneak: 'Push gently. The ring turns green, and you stop at edges instead of leaping.', hit: 'Tap when close to a hound: it lifts from behind, and whacks otherwise.' },
+  buttons: { look: 'Left thumb steers. Drag the right side to look, even starting from a button.', jump: 'Tap Jump twice for a double jump. Hold it on the way down to glide.', sneak: 'Tap Sneak for quiet feet. Hounds hear you run.', hit: 'From behind, tap Lift for coins or Whack for a silent knock-out.', dodge: 'Sneak becomes Dodge when you are chased.' },
+  swipe: { look: 'Left thumb steers. Drag the right side to look.', jump: 'Tap the right side to jump. Tap again in the air to double jump, and keep holding to glide.', sneak: 'Push the stick gently. The ring turns green. Hounds hear you run.', hit: 'Lift and Whack buttons appear when a target is in range. From behind, a whack is silent.', dodge: 'Flick either thumb to dodge.' },
+  thumb: { look: 'Drag anywhere to steer. The camera follows, or a second finger drags it.', jump: 'Keep pushing and Wren jumps gaps, glides and leaps from spires. Tap to jump yourself.', sneak: 'Push gently. The ring turns green, and you stop at edges instead of leaping.', hit: 'Tap when close to a hound: it lifts from behind, and whacks otherwise.', dodge: 'Flick to dodge.' },
 };
 function howTo() {
   const h = HELP[save.scheme || 'buttons'];
   return `<div class="list"><div><b>Move and look</b>${h.look}</div><div><b>Jump and glide</b>${h.jump}</div><div><b>Climb everything</b>Pipes, wires, spires and hooks glint green. Aim at one and jump. You grab on by yourself.</div><div><b>Sneak</b>${h.sneak}</div>
-<div><b>Lift and whack</b>${h.hit} One whack if they haven't seen you, three if they have.</div><div><b>Stay healthy</b>Every ten coins you pick up mends a feather. The safehouse heals you fully and sells gear.</div><div><b>Keyboard</b>WASD and Space. Arrows or mouse drag look. Shift sneaks, E lifts, F whacks.</div></div>`;
+<div><b>Lift and whack</b>${h.hit}</div><div><b>Fight back</b>Three quick whacks make a combo. Whack as a guard flashes white to counter. ${h.dodge} Whack in mid-air to dive onto a guard below.</div><div><b>Use the shadows</b>Hide in bins, hay and urns. Toss pebbles to lure guards. Break street lamps for darkness. Found bodies raise the alarm, so stash them in a bin.</div><div><b>Bounce</b>Shop awnings are springy. Hold Jump for extra height.</div><div><b>Stay healthy</b>Every ten coins you pick up mends a feather. The safehouse heals you fully and sells gear.</div><div><b>Keyboard</b>WASD and Space. Arrows or mouse drag look. Shift sneaks, E acts, F whacks, X dodges, R tosses.</div></div>`;
 }
 function useScheme(s) {
   input.setScheme(s); document.body.dataset.scheme = s;
@@ -205,6 +210,7 @@ const WARES = [['boots', 'Felt-soled boots', 'Hounds only hear you from half as 
 function shop() {
   back = 'play'; player.hp = player.maxHp; smoke = save.up.smoke ? 3 : 0; hud();
   const gold = save.feathers.length >= 15;
+  for (const g of guards) if (g.alert) g.calm();
   panel('Safehouse', `<p>You're patched up. ${gold ? 'All 15 feathers found. The night wind carries you: glides barely drop.' : `Find all 15 teal feathers and your glide gets much longer. You have ${save.feathers.length}.`}</p>` + WARES.map(([id, n, d, c]) => `<div class="ware"><span><b>${n}</b>${d}</span><button data-ware="${id}" ${save.up[id] || save.coins < c ? 'disabled' : ''}>${save.up[id] ? 'Owned' : c + ' coins'}</button></div>`).join(''), [['Back to the roofs', closePanel, 'go']]);
   for (const b of document.querySelectorAll('[data-ware]')) b.onclick = () => { const w = WARES.find((q) => q[0] === b.dataset.ware); save.coins -= w[3]; save.up[w[0]] = 1; store(); applyUpgrades(); sfx('prize'); shop(); };
 }
@@ -235,42 +241,100 @@ function drawMarks() {
     e.lastChild.textContent = Math.round(Math.hypot(o.x - player.x, o.y - player.y, o.z - player.z)) + ' m';
   });
 }
+const senses = [0, 1, 2].map(() => { const e = document.createElement('div'); e.innerHTML = '<i></i>'; e.hidden = true; $('sense').append(e); return e; });
 function flash(red) { const f = $('flash'); f.className = red ? 'red' : ''; void f.offsetWidth; f.classList.add('go'); }
 const buzz = (ms) => { try { navigator.vibrate?.(ms); } catch { /* unsupported */ } };
 
 // ---------- events from the simulation ----------
-function onPlayer(e) {
+function onPlayer(e, arg) {
   if (e === 'hurt') { sfx('hurt'); flash(true); buzz(60); shake = 0.35; run.hits++; hud(); if (player.hp <= 0) die(); return; }
+  if (e === 'swipe') return swing(arg);
+  if (e === 'takedown') { arg.fall(); pop('Shh…', arg); return; }
+  if (e === 'hide' || e === 'unhide') { sfx('rustle'); const k = level.hides.indexOf(arg); city.bins[k].userData.wob = 0.5; burst(player, arg.kind === 'hay' ? 0xe3b95c : 0x9fb5a8, 8, 2); return; }
   sfx(e);
-  if (e === 'swipe') {
-    // Turn to, and lunge at, whatever is in range, so a whack never needs lining up.
-    const o = target(3.2);
-    if (o) { const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz) || 1; player.yaw = Math.atan2(dx, dz); if (d > 1.3 && player.grounded) { player.vx = (dx / d) * 9; player.vz = (dz / d) * 9; } }
-    setTimeout(strike, 110);
+  if (e === 'bounce') { city.awnings[arg.n].userData.v = -7; burst(player, 0xf6ead2, 8, 3); buzz(20); }
+  if (e === 'slam') {
+    shake = 0.3; stopT = 0.05; buzz(40); burst(player, 0xd8cdb4, 14, 4);
+    for (const g of guards) if (g.awake && Math.hypot(g.x - player.x, g.z - player.z) < 2.1 && Math.abs(g.y - player.y) < 1.5) g.strike(player, 2, 8);
   }
   if (e === 'land') burst(player, 0xd8cdb4, 5, 1.5);
+  if (e === 'roll') burst(player, 0xd8cdb4, 6, 2);
   if (e === 'jump2') burst(player, 0xf8efdc, 6, 2);
 }
-function onGuard(e, g) {
-  if (e === 'spotted') { sfx('spotted'); run.seen++; buzz(40); pop('Oi!', g); for (const o of guards) if (o !== g && Math.hypot(o.x - g.x, o.z - g.z) < 13 && Math.abs(o.y - g.y) < 2) o.suspect(player.x, player.z); }
-  if (e === 'suspect') { if (Math.hypot(g.x - player.x, g.z - player.z) < 25) sfx('suspect'); }
-  if (e === 'hit' && mode === 'play') player.hurt(g.x, g.z);
-  if (e === 'struck') { sfx('thump'); burst(g, 0xf0664a, 8, 3); }
-  if (e === 'ko') { sfx('thump'); shake = 0.15; pop('Thwack!', g); burst(g, 0xf2b632, 16, 4); gain(10); }
+// One whack button, and the situation decides: takedown, grab from a bin, dive, counter or combo.
+function swing(n) {
+  const cancel = () => { player.attackT = player.comboT = 0; player.noise = 0; };
+  const mark = player.grounded && guards.filter((g) => g.behind(player, 2.4)).sort((a, b) => dist(a) - dist(b))[0];
+  if (mark) { cancel(); mark.stun = 0.7; player.startTakedown(mark); sfx('roll'); return; }
+  if (!player.grounded && player.state === 'move') {
+    const below = guards.filter((g) => g.awake && player.y - g.y > 1.6 && dist(g) < 4.5).sort((a, b) => dist(a) - dist(b))[0];
+    if (below) { cancel(); player.startDive(below); return; }
+  }
+  sfx(n > 1 ? 'swipe' + n : 'swipe');
+  const foe = guards.find((g) => g.awake && g.wind > 0 && !g.throwing && dist(g) < 3.3 && Math.abs(g.y - player.y) < 1.8);
+  const o = foe || target(3.4);
+  if (o) {
+    const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz) || 1; player.yaw = Math.atan2(dx, dz);
+    if (player.grounded && d > 1.2) { const v = Math.min(13, (d - 1) * 9); player.vx = (dx / d) * v; player.vz = (dz / d) * v; }
+  }
+  if (foe) { foe.countered(player); player.hurtT = Math.max(player.hurtT, 0.01); sfx('counter'); slowT = 0.4; shake = 0.2; buzz(50); pop('Counter!', foe); burst(foe, 0xffffff, 14, 5); return; }
+  hitAt = 0.09; hitN = n;
+}
+const dist = (o) => Math.hypot(o.x - player.x, o.z - player.z);
+let hitAt = 0, hitN = 1;
+function onGuard(e, g, arg) {
+  const close = dist(g) < 26;
+  if (e === 'spotted') { sfx('spotted'); run.seen++; buzz(40); pop('Oi!', g); }
+  if (e === 'suspect' && close) sfx('suspect');
+  if (e === 'whistle' && close) { sfx('whistle'); pop('Fweeet!', g); }
+  if (e === 'body') { sfx('suspect'); pop('Man down!', g); }
+  if (e === 'rummage' && close) { sfx('rustle'); city.bins[level.hides.indexOf(arg)].userData.wob = 0.6; }
+  if (e === 'found') { pop('Gotcha!', g); if (player.state === 'hidden') player.leaveHide(Math.sin(player.yaw), Math.cos(player.yaw)); player.hurt(g.x, g.z); }
+  if (e === 'windup' && close) sfx('windup');
+  if (e === 'miss') { sfx('swipe'); if (player.state === 'roll' && dist(g) < 3.5) { pop('Dodged', player); slowT = 0.25; } }
+  if (e === 'hit' && mode === 'play') { if (player.state === 'roll') { pop('Dodged', player); slowT = 0.25; } else player.hurt(g.x, g.z); }
+  if (e === 'block') { sfx('clang'); shake = 0.12; pop('Clang!', g); player.attackT = 0.35; player.comboT = 0; player.vx = (player.x - g.x) * 5; player.vz = (player.z - g.z) * 5; }
+  if (e === 'struck') { sfx('thump'); stopT = 0.06; buzz(20); burst(g, 0xf0664a, 8, 3); }
+  if (e === 'ko') { sfx('thump'); stopT = g.stashed ? 0 : 0.09; shake = 0.15; if (!g.stashed && player.state !== 'takedown') pop('Thwack!', g); burst(g, 0xf2b632, 16, 4); gain(10); }
+  if (e === 'throw') {
+    const y0 = g.y + 1.9, d = Math.max(1, dist(g)), T = d / 15, m = Model.makePebble(); m.scale.setScalar(1.5); world.add(m);
+    const tx = player.x + player.vx * T * 0.7, tz = player.z + player.vz * T * 0.7, ty = player.y + 0.9;
+    rocks.push({ m, foe: true, x: g.x, y: y0, z: g.z, vx: (tx - g.x) / T, vy: (ty - y0) / T + 6 * T, vz: (tz - g.z) / T, g: 12, t: 2.2 }); sfx('toss');
+  }
+}
+function toss() {
+  if (tossCool > 0 || mode !== 'play' || !['move', 'wire', 'spire'].includes(player.state)) return;
+  tossCool = 0.9; const sx = Math.sin(player.yaw), sz = Math.cos(player.yaw);
+  const d = Math.max(1, raycast(player.x, player.y + 1.3, player.z, sx, 0, sz, 10, level.boxes) - 0.4), T = 0.65, x = player.x + sx * d, z = player.z + sz * d;
+  const y = floorAt(x, player.y + 1.3, z, level.boxes), m = Model.makePebble(); world.add(m);
+  rocks.push({ m, x: player.x, y: player.y + 1.2, z: player.z, vx: (sx * d) / T, vy: (y - player.y - 1.2) / T + 9 * T, vz: (sz * d) / T, g: 18, t: 3 }); sfx('toss');
+}
+function moveRocks(dt) {
+  for (const o of rocks) {
+    o.t -= dt; o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt; o.vy -= o.g * dt; o.m.position.set(o.x, o.y, o.z); o.m.rotation.x += dt * 9;
+    if (o.foe && dist(o) < 0.7 && o.y > player.y - 0.1 && o.y < player.y + 1.7 && player.state !== 'roll' && player.state !== 'hidden') { player.hurt(o.x - o.vx, o.z - o.vz); o.t = 0; }
+    const f = floorAt(o.x, o.y + 0.5, o.z, level.boxes), wall = level.boxes.some((b) => o.x > b.x0 && o.x < b.x1 && o.z > b.z0 && o.z < b.z1 && o.y > b.y0 && o.y < b.y1);
+    if (o.y <= f + 0.05 || wall) { o.t = 0; burst(o, 0xb9c2c4, 5, 1.5); if (!o.foe) { sfx('pebble'); pop('Tik', { x: o.x, y: o.y - 1.5, z: o.z }); makeNoise(guards, o.x, f, o.z, 12); } }
+    if (o.t <= 0) world.remove(o.m);
+  }
+  rocks = rocks.filter((o) => o.t > 0);
 }
 function target(r) {
   let best = null, bd = r;
   for (const o of [...guards.filter((g) => g.awake), ...fuses.filter((f) => !f.dead)]) { const d = Math.hypot(o.x - player.x, o.z - player.z); if (d < bd && Math.abs(o.y - player.y) < 1.8) { bd = d; best = o; } }
-  return best;
+  return best || level.lamps.find((q) => q.on && dist(q) < 1.9 && player.y < 1.5) || null;
 }
 function strike() {
   if (mode !== 'play') return;
-  const reach = (o, r) => { // the swing already turned us towards any target
-    const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz); return d < r && Math.abs(o.y - player.y) < 1.8 && (d < 0.9 || Math.abs(wrap(Math.atan2(dx, dz) - player.yaw)) < 1.1); };
-  for (const g of guards) if (g.awake && reach(g, 2.3)) { g.strike(player); return; }
+  const reach = (o, r) => { const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz); return d < r && Math.abs(o.y - player.y) < 1.8 && (d < 0.9 || Math.abs(wrap(Math.atan2(dx, dz) - player.yaw)) < 1.2); };
+  // The third hit sweeps everyone in front.
+  const hit = guards.filter((g) => g.awake && reach(g, hitN === 3 ? 2.9 : 2.5)).sort((a, b) => dist(a) - dist(b)).slice(0, hitN === 3 ? 9 : 1);
+  if (hit.length) { for (const g of hit) g.strike(player, hitN === 3 ? 2 : 1, hitN === 3 ? 10 : 4); return; }
   for (const f of fuses) if (!f.dead && reach(f, 2.4)) {
-    f.dead = true; f.mesh.rotation.z = 0.3; f.mesh.scale.y = 0.7; sfx('zap'); shake = 0.25; buzz(50); pop('Zzzap!', f); burst(f, 0xa8fff0, 24, 5); hud();
+    f.dead = true; f.mesh.rotation.z = 0.3; f.mesh.scale.y = 0.7; sfx('zap'); shake = 0.25; buzz(50); pop('Zzzap!', f); burst(f, 0xa8fff0, 24, 5); hud(); return;
   }
+  const k = level.lamps.findIndex((q) => q.on && reach(q, 2.2));
+  if (k >= 0) { level.lamps[k].on = false; city.lampOff(k); sfx('glass'); burst({ ...level.lamps[k], y: 3.2 }, 0xffe08a, 16, 3); makeNoise(guards, level.lamps[k].x, 0, level.lamps[k].z, 11); }
 }
 function gain(n) { save.coins += n; hud(); store(); }
 function burst(o, color, n, speed) {
@@ -315,12 +379,16 @@ function updateScope(dt) {
 // ---------- per-frame ----------
 function step(dt, first) {
   const sin = Math.sin(cam.yaw), cos = Math.cos(cam.yaw);
-  const i = { mx: cos * input.x - sin * input.y, mz: -sin * input.x - cos * input.y, jump: input.jump, jumpP: first.jump, attackP: first.attack, sneak: input.sneak || input.soft, free: save.free, auto: save.scheme === 'thumb' };
+  const i = { mx: cos * input.x - sin * input.y, mz: -sin * input.x - cos * input.y, jump: input.jump, jumpP: first.jump, attackP: first.attack, rollP: first.dodge, rx: first.rx, rz: first.rz, sneak: input.sneak || input.soft, free: save.free, auto: save.scheme === 'thumb' };
   player.update(dt, i);
   if (player.glide && save.feathers.length >= 15) player.vy = Math.max(player.vy, -0.9);
   player.x = clamp(player.x, -63.5, 63.5); player.z = clamp(player.z, -63.5, 63.5);
-  for (const g of guards) g.update(dt, player, hide > 0);
+  if (hitAt > 0 && (hitAt -= dt) <= 0) strike();
+  if (first.attack && player.state === 'hidden') { const g = guards.find(grabbable); if (g) { g.fall(true); g.x = player.x; g.z = player.z; pop('Yoink!', player); sfx('rustle'); city.bins[level.hides.indexOf(player.on)].userData.wob = 0.9; } }
+  for (const g of guards) g.update(dt, player, hide > 0 || player.state === 'hidden');
+  moveRocks(dt);
 }
+const grabbable = (g) => g.awake && !g.alert && dist(g) < 2.5 && Math.abs(g.y - player.y) < 1;
 function world2(dt) {
   run.time += dt; hide = Math.max(0, hide - dt);
   // pickups
@@ -336,13 +404,27 @@ function world2(dt) {
   let act = null;
   const g = guards.find((q) => q.liftable(player));
   if (g) act = ['Lift', () => { g.lifted++; run.lifts++; sfx('lift'); buzz(15); const n = g.lifted * 5; gain(n); if (g.lifted >= 3 && g.hasKey && stage === 2) { g.hasKey = false; keys++; hud(); pop('Key!', player); sfx('prize'); } else pop(`+${n}`, player); }];
-  else if (near(level.safehouse, 2.4) && player.grounded && stage !== 6) act = ['Safehouse', shop];
+  else if (player.state === 'hidden') act = ['Climb out', () => player.leaveHide(Math.sin(player.yaw), Math.cos(player.yaw))];
+  else if (player.grounded && player.state === 'move') {
+    const body = guards.find((q) => q.state === 'ko' && !q.stashed && dist(q) < 2 && Math.abs(q.y - player.y) < 1), bin = level.hides.filter((q) => Math.abs(q.y - player.y) < 1.3 && dist(q) < (body ? 7 : 1.7)).sort((a, b) => dist(a) - dist(b))[0];
+    if (body && bin) act = ['Stash body', () => { body.stashed = true; body.x = bin.x; body.z = bin.z; sfx('rustle'); city.bins[level.hides.indexOf(bin)].userData.wob = 0.8; burst(player, 0xb9cfcd, 10, 2); pop('Out of sight', player); }];
+    else if (bin) act = ['Hide', () => player.enterHide(bin)];
+  }
+  if (!act && near(level.safehouse, 2.4) && player.grounded && stage !== 6) act = ['Safehouse', shop];
   $('actBtn').hidden = !act; if (act && $('actBtn').textContent !== act[0]) $('actBtn').textContent = act[0];
   if (input.take('action') && act) act[1]();
   if (input.take('smoke')) useSmoke();
+  tossCool = Math.max(0, tossCool - dt); if (input.take('toss')) toss();
+  danger = guards.some((q) => q.alert && dist(q) < 11 && Math.abs(q.y - player.y) < 3) && player.state !== 'hidden'; input.danger = danger;
+  light = player.state === 'hidden' ? 0 : lightAt(level, player.x, player.y, player.z);
+  const L = $('lit'), txt = player.state === 'hidden' ? 'Hidden' : light < 0.5 ? 'In shadow' : 'In the light'; if (L.textContent !== txt) { L.textContent = txt; L.className = light < 0.5 ? 'dark' : ''; }
+  // Remember where they last had eyes on you.
+  const eyes = guards.some((q) => q.alert && q.timer > 4.4); if (eyes) ghostAt = { x: player.x, y: player.y, z: player.z, yaw: player.yaw };
+  const hunting = guards.some((q) => q.alert || q.state === 'search'); if (!hunting) ghostAt = null;
+  ghost.visible = !!ghostAt && !eyes && dist(ghostAt) > 2; if (ghost.visible) { ghost.position.set(ghostAt.x, ghostAt.y, ghostAt.z); ghost.rotation.y = ghostAt.yaw; }
   if (mode === 'play') STAGES[stage].update(dt);
   const close = (q) => Math.hypot(q.x - player.x, q.z - player.z) < 30;
-  const seen = guards.some((q) => q.alert && close(q)), warn = guards.some((q) => (q.state === 'suspect' || q.state === 'search' || q.detect > 0.15) && close(q));
+  const seen = guards.some((q) => q.alert && close(q)), warn = guards.some((q) => (q.state === 'suspect' || q.state === 'search' || q.state === 'tend' || q.detect > 0.15) && close(q));
   $('eye').className = seen ? 'seen' : warn ? 'warn' : ''; setMood(seen || stage === 6 ? 2 : warn || stage === 5 ? 1 : 0);
 }
 function updateCamera(dt) {
@@ -360,7 +442,7 @@ function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * 14), ky = 1 - Math.exp(-dt * (player.grounded ? 9 : 14));
   if (Math.hypot(player.x - cam.x, player.z - cam.z) > 15) { cam.x = player.x; cam.y = player.y; cam.z = player.z; }
   cam.x += (player.x - cam.x) * k; cam.y += (player.y - cam.y) * ky; cam.z += (player.z - cam.z) * k;
-  const ty = cam.y + 1.45, cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
+  const ty = cam.y + (player.state === 'hidden' ? 2.1 : 1.45), cp = Math.cos(cam.pitch), dx = Math.sin(cam.yaw) * cp, dy = Math.sin(cam.pitch), dz = Math.cos(cam.yaw) * cp;
   const want = inMuseum() ? 5.2 : camera.aspect < 1 ? 7.5 : 6.4;
   const hit = Math.max(0.9, raycast(cam.x, ty, cam.z, dx, dy, dz, want + 0.35, level.boxes) - 0.35);
   cam.dist = hit < cam.dist ? hit : cam.dist + (hit - cam.dist) * (1 - Math.exp(-dt * 5));
@@ -375,13 +457,13 @@ function draw(dt) {
   if (mode === 'scope') thief.root.visible = false;
   guards.forEach((g, i) => {
     const far = Math.hypot(g.x - camera.position.x, g.z - camera.position.z) > 75, m = rigs[i], s = signs[i];
-    m.root.visible = !far; s.visible = false; if (far) return;
-    Model.animateHound(m, g, dt, t);
-    const key = stage === 2 && g.def.key && g.hasKey, kind = g.alert ? '!' : g.state === 'suspect' || g.state === 'search' ? '?' : key ? 'key' : g.detect > 0.05 ? '?' : null;
-    if (kind && g.awake) { s.visible = true; s.material.map = signTex[kind]; s.position.set(g.x, g.y + 2.75 + Math.sin(t * 5) * 0.06, g.z); const z = kind === '?' && g.state === 'patrol' ? 0.35 + g.detect : 0.9; s.scale.set(z, z, 1); }
+    m.root.visible = !far && !g.stashed; s.visible = false; if (far || g.stashed) return;
+    Model.animateHound(m, g, dt, t); const ink = Math.hypot(g.x - camera.position.x, g.z - camera.position.z) < 28; for (const o of m.inks) o.visible = ink;
+    const key = stage === 2 && g.def.key && g.hasKey, kind = g.wind > 0 ? '!!' : g.alert ? '!' : g.state === 'suspect' || g.state === 'search' || g.state === 'tend' ? '?' : key ? 'key' : g.detect > 0.05 ? '?' : null;
+    if (kind && g.awake) { s.visible = true; s.material.map = signTex[kind]; s.position.set(g.x, g.y + 1.9 * g.t.scale + 0.85 + Math.sin(t * 5) * 0.06, g.z); const z = kind === '!!' ? 1.3 + Math.sin(t * 30) * 0.25 : kind === '?' && g.state === 'patrol' ? 0.35 + g.detect : 0.9; s.scale.set(z, z, 1); }
   });
   const f = floorAt(player.x, player.y + 0.1, player.z, level.boxes, 0.1), h = player.y - f;
-  shadow.visible = mode !== 'scope' && f > -50; shadow.position.set(player.x, f + 0.05, player.z); shadow.scale.setScalar(clamp(1.1 - h * 0.03, 0.6, 1.1));
+  shadow.visible = mode !== 'scope' && f > -50 && player.state !== 'hidden'; shadow.position.set(player.x, f + 0.05, player.z); shadow.scale.setScalar(clamp(1.1 - h * 0.03, 0.6, 1.1));
   q4.setFromAxisAngle(up, t * 3);
   coins.forEach((c, i) => { const on = c.on ? 1 : 0; coinMesh.setMatrixAt(i, m4.compose(v3.set(c.x, c.y + Math.sin(t * 3 + i) * 0.06, c.z), q4, s3.setScalar(on))); }); coinMesh.instanceMatrix.needsUpdate = true;
   for (const p of plumes) { p.mesh.rotation.y = t * 2; p.mesh.position.y = p.y + Math.sin(t * 2 + p.id) * 0.12; }
@@ -391,7 +473,12 @@ function draw(dt) {
   puffs.bits = b.filter((p) => p.t > 0); puffs.bits.forEach((p, i) => { puffs.setMatrixAt(i, m4.compose(v3.set(p.x, p.y, p.z), q4, s3.setScalar(p.t * 1.6))); puffs.setColorAt(i, col.set(p.c)); });
   puffs.count = puffs.bits.length; puffs.instanceMatrix.needsUpdate = true; if (puffs.instanceColor) puffs.instanceColor.needsUpdate = true;
   city.glints.t.value = t; city.glints.px.value = innerHeight * quality * 0.9; city.sky.position.copy(camera.position);
-  $('hitBtn').hidden = save.scheme !== 'buttons' && !!save.scheme && !target(3.2);
+  // Arcs round the screen centre point to anyone who is noticing you.
+  const noticing = mode === 'play' ? guards.filter((g) => g.awake && !g.alert && g.detect > 0.06 && dist(g) < 25).sort((a, b) => b.detect - a.detect) : [];
+  senses.forEach((e, i) => { const g = noticing[i]; e.hidden = !g; if (g) { const a = wrap(Math.atan2(g.x - player.x, g.z - player.z) - cam.yaw - Math.PI); e.style.transform = `rotate(${(-a).toFixed(3)}rad)`; e.style.opacity = 0.35 + g.detect * 0.65; e.firstChild.style.width = 20 + g.detect * 70 + 'px'; } });
+  const sb = danger ? 'Dodge' : 'Sneak'; if ($('sneakBtn').textContent !== sb) { $('sneakBtn').textContent = sb; $('sneakBtn').classList.toggle('dodge', danger); }
+  const foe = target(3.2), ht = player.state === 'hidden' ? 'Grab' : foe && foe.behind?.(player, 2.4) ? 'Knock out' : foe && foe.on ? 'Smash' : 'Whack'; if ($('hitBtn').textContent !== ht) $('hitBtn').textContent = ht;
+  $('hitBtn').hidden = save.scheme !== 'buttons' && !!save.scheme && !foe && !(player.state === 'hidden' && guards.some(grabbable));
   $('sneakBtn').classList.toggle('lit', input.sneak);
   const c = $('clock'); c.hidden = stage !== 6 || mode === 'title'; if (!c.hidden) { c.textContent = Math.max(0, Math.ceil(escapeT)); c.className = escapeT < 15 ? 'low' : ''; }
 }
@@ -399,21 +486,25 @@ let last = 0, slow = 0, frames = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = Math.min(0.25, (now - last) / 1000 || 0.016); last = now;
-  const dt = Math.min(raw, 0.05); t += dt;
+  const dt = Math.min(raw, 0.05); t += dt; let gdt = dt;
   input.poll(dt);
   if (input.take('pause')) { if (mode === 'panel' && back !== 'title' && !$('panel').hidden) resume(); else pause(); }
   if (input.take('next') && mode === 'talk') nextLine();
   if (mode === 'talk' && input.take('jump')) { input.jump = false; nextLine(); }
   input.lookOnly = mode === 'scope';
   if (mode === 'play') {
-    if (input.take('smart')) input.pressed.add(guards.some((g) => g.liftable(player)) ? 'action' : player.grounded && target(2.9) ? 'attack' : 'jump');
-    const first = { jump: input.take('jump'), attack: input.take('attack') }, n = Math.max(1, Math.ceil(dt / (1 / 60)));
-    for (let i = 0; i < n && mode === 'play'; i++) { step(dt / n, first); first.jump = first.attack = false; }
+    if (input.take('smart')) input.pressed.add(player.state === 'hidden' ? (guards.some((g) => grabbable(g)) ? 'attack' : 'jump') : guards.some((g) => g.liftable(player)) ? 'action' : player.grounded && target(2.9) ? 'attack' : 'jump');
+    const first = { jump: input.take('jump'), attack: input.take('attack'), dodge: input.take('dodge') && (danger || save.scheme === 'buttons' || input.keys.has('KeyX')) };
+    if (input.flick && first.dodge) { const [fx, fy] = input.flick, sn = Math.sin(cam.yaw), cs = Math.cos(cam.yaw); first.rx = cs * fx - sn * fy; first.rz = -sn * fx - cs * fy; input.lookX = input.lookY = 0; } input.flick = null;
+    // Impacts freeze for a beat, counters and dodges run in slow motion.
+    const pace = stopT > 0 ? 0.06 : slowT > 0 ? 0.35 : 1, sim = dt * pace, n = Math.max(1, Math.ceil(sim / (1 / 60))); stopT = Math.max(0, stopT - dt); slowT = Math.max(0, slowT - dt);
+    gdt = sim;
+    for (let i = 0; i < n && mode === 'play'; i++) { step(sim / n, first); first.jump = first.attack = first.dodge = false; }
     input.airborne = player.state === 'move' && !player.grounded;
     if (mode === 'play') world2(dt);
   } else if (mode === 'dead') player.update(dt, { mx: 0, mz: 0, jump: false, jumpP: false, attackP: false, sneak: false });
   if (mode === 'scope') updateScope(dt); else if (mode !== 'panel' || back !== 'scope') { updateCamera(dt); drawMarks(); }
-  draw(dt); renderer.render(scene, camera);
+  draw(mode === 'panel' ? 0 : gdt); city.animate(t, Math.min(dt, 0.033)); renderer.render(scene, camera);
   // Trade resolution for smoothness on slower phones.
   slow += raw; if (++frames === 60) { if (slow / 60 > 0.024 && quality > 0.8 && !document.hidden) { quality = Math.max(0.8, quality * 0.82); resize(); } slow = frames = 0; }
 }
@@ -433,4 +524,4 @@ $('load').hidden = true; if (hasSave) { $('play').textContent = 'Continue'; $('a
 requestAnimationFrame(frame);
 
 // Handles for the automated play-through.
-if (location.search === '?test') globalThis.game = { get s() { return { mode, stage, player, guards, level, save, fuses, keys, cam, run, input, renderer, camera, escapeT }; }, go, step: frame };
+if (location.search === '?test') globalThis.game = { get s() { return { mode, stage, player, guards, level, save, fuses, keys, cam, run, input, renderer, camera, escapeT, city, light, rocks, danger }; }, go, step: frame };

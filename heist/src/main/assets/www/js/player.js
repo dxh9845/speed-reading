@@ -14,6 +14,7 @@ export class Player {
     Object.assign(this, {
       x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: Math.PI, state: 'move', grounded: true, jumps: 0,
       coyote: 0, buffer: 0, held: 0, cool: 0, attackT: 0, hurtT: 0, glide: false, assist: null, on: null, sneak: false, noise: 0, wall: null, stride: 0,
+      combo: 0, comboT: 0, swingLen: 0.3, atkBuf: 0, rollT: 0, rollCool: 0, landT: 0, flipT: 0, dive: null, actT: 0, push: 0,
     });
   }
 
@@ -28,8 +29,15 @@ export class Player {
     this.sneak = i.sneak;
     this.held = i.jump ? this.held + dt : 0;
     this.buffer = i.jumpP ? 0.13 : Math.max(0, this.buffer - dt);
-    if (i.attackP && this.attackT <= 0 && this.state !== 'pipe' && this.state !== 'swing') {
-      this.attackT = 0.38; this.noise = 3.5; this.emit('swipe');
+    for (const k of ['comboT', 'rollCool', 'landT', 'flipT']) this[k] = Math.max(0, this[k] - dt);
+    this.atkBuf = i.attackP ? 0.3 : Math.max(0, this.atkBuf - dt);
+    if (i.rollP && this.state === 'move' && this.grounded && this.rollCool <= 0) this.startRoll(i);
+    // Three-hit chain. Early taps are remembered, so mashing and rhythm both flow.
+    if (this.atkBuf > 0 && this.attackT <= 0.06 && (this.state === 'move' || this.state === 'wire' || this.state === 'spire') && !this.dive) {
+      this.combo = this.comboT > 0 ? (this.combo % 3) + 1 : 1;
+      this.attackT = this.swingLen = this.combo === 3 ? 0.44 : 0.28;
+      this.comboT = this.attackT + 0.45; this.atkBuf = 0; this.noise = 2.5;
+      this.emit('swipe', this.combo);
     }
     this[this.state](dt, i);
     if (this.soft) this.noise *= 0.45;
@@ -44,12 +52,13 @@ export class Player {
   move(dt, i) {
     const mag = Math.hypot(i.mx, i.mz);
     if (this.assist) return this.fly(dt, i);
-    const top = this.glide ? 8.6 : i.sneak && this.grounded ? SNEAK : RUN;
+    if (this.dive) this.home();
+    const top = this.glide ? 8.6 : i.sneak && this.grounded ? SNEAK : this.attackT > 0 && this.grounded ? 2.5 : RUN;
     const acc = (this.grounded ? 55 : 24) * dt;
     const dx = i.mx * top - this.vx, dz = i.mz * top - this.vz, dd = Math.hypot(dx, dz);
-    const k = dd > acc ? acc / dd : 1;
+    const k = this.dive ? 0 : dd > acc ? acc / dd : 1;
     this.vx += dx * k; this.vz += dz * k;
-    this.face(i.mx, i.mz, dt);
+    if (this.attackT <= 0 && !this.dive) this.face(i.mx, i.mz, dt);
 
     if (this.grounded) { this.coyote = 0.12; this.jumps = 0; } else this.coyote = Math.max(0, this.coyote - dt);
     if (this.grounded && (i.free || i.auto) && !i.sneak && mag > 0.7 && this.freerun(i, mag)) return;
@@ -64,19 +73,29 @@ export class Player {
       if (this.aim(i, first ? 9.5 : 11)) return;
       this.vy = first ? JUMP : JUMP2;
       this.held = 0; this.grounded = false; this.cool = Math.max(this.cool, 0.12);
+      if (!first) this.flipT = 0.42;
       this.emit(first ? 'jump' : 'jump2');
     }
 
     const drop = i.auto && !i.sneak && mag > 0.3 && (this.glide ? gap > 1 : this.vy < -3 && gap > 2.5);
-    const glide = !this.grounded && this.vy < -0.5 && ((i.jump && this.held > 0.12) || drop);
+    const glide = !this.dive && !this.grounded && this.vy < -0.5 && ((i.jump && this.held > 0.12) || drop);
     if (glide && !this.glide) this.emit('glide');
     this.glide = glide;
     this.vy = Math.max(this.vy - GRAVITY * dt, -24);
     if (glide) this.vy = Math.max(this.vy, Math.min(this.vy + 60 * dt, -2.3));
 
-    const wasAir = !this.grounded, fall = this.vy;
+    const wasAir = !this.grounded, fall = this.vy, from = this.y;
     moveBody(this, dt, this.level.boxes);
-    if (this.grounded && wasAir && fall < -4) { this.noise = i.sneak ? 2 : 6; this.emit('land'); }
+    if (fall < 0) for (const a of this.level.awnings) {
+      if (from < a.y - 0.05 || this.y > a.y + 0.05 || Math.abs(this.x - a.x) > a.w / 2 + 0.2 || Math.abs(this.z - a.z) > a.d / 2 + 0.2) continue;
+      // Holding jump (or one-thumb play) rides the bounce for extra height.
+      Object.assign(this, { y: a.y + 0.06, vy: i.jump || i.auto ? 16 : 12.5, grounded: false, jumps: 1, coyote: 0, held: 0, glide: false, dive: null, cool: 0.35, flipT: 0.5, noise: 3 });
+      this.emit('bounce', a); return;
+    }
+    if (this.grounded && wasAir) {
+      if (this.dive) { this.dive = null; this.landT = 0.3; this.vx = this.vz = 0; this.noise = 5; this.emit('slam'); }
+      else if (fall < -4) { this.landT = Math.min(0.26, -fall / 60); this.noise = i.sneak ? 2 : 6; this.emit('land'); }
+    }
     if (this.grounded && mag > 0.1) {
       const sp = Math.hypot(this.vx, this.vz);
       if (!i.sneak && sp > 4) this.noise = Math.max(this.noise, 4.5);
@@ -131,6 +150,52 @@ export class Player {
     this.state = 'move'; this.on = null; this.grounded = this.glide = false;
     this.emit('leap');
     return true;
+  }
+  // Plunge onto a target below, tracking it as it moves.
+  startDive(o) { this.dive = o; this.vy = Math.min(this.vy, -6); this.glide = false; this.emit('dive'); }
+  home() {
+    const o = this.dive, T = Math.max(0.08, (this.y - o.y) / 20);
+    this.vy = Math.max(this.vy - 1.5, -22);
+    const dx = o.x - this.x, dz = o.z - this.z, d = Math.hypot(dx, dz), v = Math.min(14, d / T);
+    if (d > 0.05) { this.vx = (dx / d) * v; this.vz = (dz / d) * v; this.yaw = Math.atan2(dx, dz); }
+  }
+  startRoll(i) {
+    const rx = i.rx || 0, rz = i.rz || 0, m = Math.hypot(rx, rz) || Math.hypot(i.mx, i.mz);
+    const dx = Math.hypot(rx, rz) ? rx : i.mx, dz = Math.hypot(rx, rz) ? rz : i.mz;
+    this.hx = m > 0.1 ? dx / m : Math.sin(this.yaw); this.hz = m > 0.1 ? dz / m : Math.cos(this.yaw);
+    this.yaw = Math.atan2(this.hx, this.hz);
+    this.state = 'roll'; this.rollT = 0.4; this.rollCool = 0.55; this.attackT = 0; this.emit('roll');
+  }
+  roll(dt) {
+    this.rollT -= dt;
+    const v = 5 + 17 * Math.max(0, this.rollT);
+    this.vx = this.hx * v; this.vz = this.hz * v; this.vy -= GRAVITY * dt;
+    moveBody(this, dt, this.level.boxes);
+    if (this.rollT <= 0 || !this.grounded) { this.state = 'move'; this.jumps = this.grounded ? 0 : 1; }
+  }
+  // Silent knock-out from behind.
+  startTakedown(g) {
+    this.state = 'takedown'; this.on = g; this.actT = 0.62; this.vx = this.vz = this.vy = 0; this.attackT = 0;
+    this.x = g.x - Math.sin(g.yaw) * 0.75; this.z = g.z - Math.cos(g.yaw) * 0.75; this.yaw = g.yaw;
+  }
+  takedown(dt) {
+    const was = this.actT; this.actT -= dt;
+    if (was > 0.3 && this.actT <= 0.3) this.emit('takedown', this.on);
+    if (this.actT <= 0) { this.state = 'move'; this.on = null; this.grounded = true; }
+  }
+  enterHide(spot) {
+    Object.assign(this, { state: 'hidden', on: spot, x: spot.x, y: spot.y, z: spot.z, vx: 0, vy: 0, vz: 0, push: 0, attackT: 0, grounded: true });
+    this.emit('hide', spot);
+  }
+  hidden(dt, i) {
+    const m = Math.hypot(i.mx, i.mz);
+    this.push = m > 0.6 ? this.push + dt : 0;
+    if (this.buffer > 0 || this.push > 0.35) this.leaveHide(m > 0.3 ? i.mx / m : Math.sin(this.yaw), m > 0.3 ? i.mz / m : Math.cos(this.yaw));
+  }
+  leaveHide(dx, dz) {
+    const s = this.on; this.buffer = 0;
+    Object.assign(this, { state: 'move', on: null, y: s.y + 1.15, vx: dx * 4.5, vz: dz * 4.5, vy: 4, grounded: false, jumps: 1, cool: 0.2 });
+    this.yaw = Math.atan2(dx, dz); this.emit('unhide', s);
   }
   fly(dt, i) {
     const a = this.assist;
@@ -236,10 +301,10 @@ export class Player {
   }
 
   hurt(fromX, fromZ) {
-    if (this.hurtT > 0 || this.hp <= 0) return false;
+    if (this.hurtT > 0 || this.hp <= 0 || this.state === 'roll' || this.state === 'takedown') return false;
     this.hp--; this.hurtT = 1.3;
     const dx = this.x - fromX, dz = this.z - fromZ, d = Math.hypot(dx, dz) || 1;
-    this.state = 'move'; this.on = null; this.assist = null; this.cool = 0.4;
+    this.state = 'move'; this.on = null; this.assist = null; this.dive = null; this.cool = 0.4; this.attackT = this.comboT = 0;
     this.vx = (dx / d) * 8; this.vz = (dz / d) * 8; this.vy = 5; this.grounded = false;
     this.emit('hurt');
     return true;

@@ -16,6 +16,7 @@
   <div class="top">
     <div id="hp" aria-label="Health"></div>
     <div class="tally"><span id="coins">0</span><small>coins</small><span id="plumes">0</span><small>of 15 feathers</small></div>
+    <div id="lit"></div>
   </div>
   <p id="goal"></p>
   <button id="pauseBtn" data-btn="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
@@ -23,9 +24,11 @@
   <div id="marks"></div>
   <div id="pops"></div>
   <div id="eye"><svg viewBox="0 0 64 32"><path d="M2 16Q32-10 62 16 32 42 2 16Z"/><circle cx="32" cy="16" r="8"/></svg></div>
+  <div id="sense"></div>
   <div class="pads">
     <button class="pad act" id="actBtn" data-btn="action" hidden></button>
     <button class="pad smoke" id="smokeBtn" data-btn="smoke" hidden><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-1-7.9A5 5 0 0 1 15.5 8 4.5 4.5 0 0 1 17 18Z"/></svg><b id="smokeN"></b></button>
+    <button class="pad toss" data-btn="toss" aria-label="Toss a pebble"><svg viewBox="0 0 24 24"><path d="M3 17Q9 3 18 10" fill="none" stroke="#10222a" stroke-width="2.5" stroke-dasharray="3 3"/><ellipse cx="18.5" cy="14.5" rx="4" ry="3.4"/></svg></button>
     <button class="pad sneak" id="sneakBtn" data-btn="sneak">Sneak</button>
     <button class="pad hit" id="hitBtn" data-btn="attack">Whack</button>
     <button class="pad jump" data-btn="jump">Jump</button>
