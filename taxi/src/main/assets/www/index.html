@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Lantern Cab</title>
-<meta name="claude:search" content="Lantern Cab is a 3D arcade taxi driving game across several towns, from a hilly harbour grid to a volcano island and a generated town with new roads each time. You pick up odd passengers, drift, jump ramps and squeeze past traffic for tips, and race the clock to landmarks. Touch, keyboard and gamepad controls. Open-world driving, score attack, time attack.">
+<meta name="claude:search" content="Lantern Cab is a 3D arcade taxi driving game across several towns, from a hilly harbour grid to a volcano island and a generated town with new roads each time. You pick up passengers who react to your driving, take rush, stunt and group jobs, cut through alleys, drift, jump ramps and squeeze past traffic for tips, and race the clock to landmarks. Touch, keyboard and gamepad controls. Open-world driving, score attack, time attack.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -15,8 +15,9 @@
   <div id="clock">70</div>
   <canvas id="map" width="264" height="264"></canvas>
   <button id="pause" aria-label="Pause"><i></i><i></i></button>
-  <div id="fare" hidden><canvas class="face" width="128" height="128"></canvas><div><b></b><span></span></div><em></em><div class="bar"><i></i></div></div>
+  <div id="fare" hidden><canvas class="face" width="128" height="128"></canvas><div><b></b><span></span></div><div class="right"><em></em><canvas id="mood" width="72" height="72" role="img"></canvas></div><div class="bar"><i></i></div></div>
   <div id="pops"></div>
+  <div id="quip" hidden></div>
   <div id="combo" hidden></div>
   <div id="hint"></div>
   <div id="steer"><div><s></s><s></s><i></i><s></s><s></s></div></div>
@@ -26,6 +27,7 @@
   </div>
   <div id="pedals">
     <button data-pedal="boost" class="boost"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/><circle id="glow" cx="50" cy="50" r="46" pathLength="100"/></svg>Glow</button>
+    <button data-pedal="hop">Hop</button>
     <button data-pedal="drift">Drift</button>
     <button data-pedal="brake" class="lever">Brake</button>
     <button data-pedal="gas" class="gas lever">Gas</button>
@@ -36,7 +38,7 @@
   <h1>Lantern Cab</h1>
   <div id="maps" role="group" aria-label="Choose a town"></div>
   <p id="blurb"></p>
-  <div class="go"><button id="start" class="big">Start shift</button><button id="cruise">Free drive</button><button id="settings">Options</button></div>
+  <div class="go"><button id="start" class="big">Start shift</button><button id="mode" class="pick"><span>Mode</span><b></b></button><button id="cab" class="pick"><canvas width="128" height="80"></canvas><span>Cab</span><b></b></button><button id="settings">Options</button></div>
   <div class="opts"></div>
 </section>
 
@@ -47,11 +49,15 @@
   <ul class="how">
     <li>Stop inside a ring to pick someone up, then follow the lantern trail.</li>
     <li>Roadworks move every shift. The trail avoids them, but nobody will stop you smashing through.</li>
+    <li>Passengers hate crashes, above all into other cars. Watch the face on the card: if it hits rock bottom, they walk out and pay nothing.</li>
+    <li>Signs over people show special jobs: rush, smooth ride, stunts, or a group with several stops.</li>
+    <li>Launch: while stopped, hold Drift to wind up, then let go. Hop clears traffic.</li>
+    <li>Dashed green lines on the map are shortcuts. Look for the green gateposts.</li>
     <li>Near misses, drifts and jumps build a combo. With a passenger aboard, they pay tips.</li>
     <li>Stunts also charge Glow. Hold it for a burst of speed.</li>
     <li>Stick: up is gas, down is brake, then reverse. Push further for more.</li>
     <li>Prefer pedals? Switch Controls above. Pressing higher on a pedal gives more.</li>
-    <li>Keyboard: arrows or WASD, Space to drift, Shift for Glow, H for horn, C to look back.</li>
+    <li>Keyboard: arrows or WASD, Space to drift, Shift for Glow, F to hop, H for horn, C to look back.</li>
   </ul>
 </section>
 

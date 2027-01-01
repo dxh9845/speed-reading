@@ -18,8 +18,12 @@ for (const [id, seed] of TOWNS) test(`${id} ${seed}: sound roads, clear lanes, g
   assert.deepEqual(map.faults(city), []);
   assert.ok(city.landmarks.length >= 10, `${city.landmarks.length} landmarks`); assert.ok(city.ramps.length >= 4, `${city.ramps.length} ramps`); assert.ok(city.buildings.length > 50);
   for (const e of city.edges) for (let s = 0; s <= e.len; s += 5) for (const o of [-0.6, 0, 0.6]) { const p = map.beside(e, s, o * e.w); assert.equal(map.collide(city, p.x, 0, p.z, 1.2), null, `road ${e.i} at ${s}`); }
+  assert.ok(city.shortcuts.length >= 6, `${city.shortcuts.length} shortcuts`); assert.ok(city.ramps.filter(q => q.road).length >= 5);
+  for (const q of city.shortcuts) for (let u = -q.len / 2; u < q.len / 2; u += 3) for (const o of [-2.5, 0, 2.5]) { const x = q.x + q.dx * u - q.dz * o, z = q.z + q.dz * u + q.dx * o; assert.equal(map.collide(city, x, 0, z, 1.2), null, 'clear alley'); assert.ok(map.landAt(city, x, z) > 0); }
   let steep = 0; for (const e of city.edges) for (let s = 2; s < e.len - 2; s += 3) { const a = map.pose(e, s - 2), b = map.pose(e, s + 2); steep = Math.max(steep, Math.abs(map.baseHeight(b.x, b.z) - map.baseHeight(a.x, a.z)) / 4); }
   assert.ok(steep < 0.6, `gradient ${steep}`);
+  const stops = [...city.landmarks.map(l => l.stop), ...Array.from({ length: 80 }, () => map.randomStop(city, R))];
+  for (const q of stops) for (const t of city.ramps) if (t.road || q.e === undefined) assert.ok(Math.hypot(t.x - q.x, t.z - q.z) > 17, 'room to stop');
   const shut = map.roadworks(city, 3, R); assert.ok(city.edges.filter(e => e.closed).length > 0 && shut.length > 0);
   for (let k = 0; k < 60; k++) {
     const from = map.randomStop(city, R), goal = city.landmarks[k % city.landmarks.length].stop, r = map.route(city, from.x, from.z, R() * 6, goal), p = r.points;
@@ -70,8 +74,24 @@ test('combos multiply, expire and reset', () => {
 });
 test('passengers are varied, and those waiting together never share a role', () => {
   const R = map.rng(4), all = Array.from({ length: 400 }, () => people.inventPerson(R));
-  assert.ok(new Set(all.map(p => p.name)).size > 330); assert.ok(new Set(all.map(p => p.bit)).size > 60);
+  assert.ok(new Set(all.map(p => p.name)).size > 330); assert.ok(new Set(all.map(p => p.need('the Pier'))).size > 45);
+  for (const p of all) { assert.ok(p.need('the Pier').length < 76 && !p.need('the Pier').includes('{')); for (const t of [p.ouch, p.love, p.bye]) assert.ok(t.length > 5); }
   assert.ok(new Set(all.map(p => JSON.stringify(p.look))).size === 400);
   const group = []; while (group.length < 14) group.push(people.inventPerson(R, group));
   assert.equal(new Set(group.map(p => p.role)).size, 14);
+});
+
+onFlat('a hop clears a car, and lighter cabs hop higher', () => {
+  const top = hop => { const c = Object.assign(car.createCab(0, 0, 0), { hop }); let y = 0; for (let t = 0; t < 1.2; t += 1 / 120) { car.stepCab(c, { steer: 0, gas: 1, hop: t < 0.1 }, 1 / 120, flat); y = Math.max(y, c.y); } assert.ok(c.grounded); return y; };
+  assert.ok(top(1) > 1.9 && top(1) < 3, `${top(1)}`); assert.ok(top(1.18) > top(1));
+});
+test('moods: hits hurt careful people most, stunts please thrill-seekers, tips follow', () => {
+  const hit = t => rules.moodAfterHit(65, t, 15); assert.ok(hit('careful') < hit('easy') && hit('easy') < hit('thrill'));
+  let m = 65, n = 0; while (m > 0) { m = rules.moodAfterHit(m, 'easy', 20); n++; } assert.ok(n >= 3 && n <= 5, `${n} hard hits`);
+  assert.ok(rules.moodAfterStunt(50, 'thrill') > rules.moodAfterStunt(50, 'careful')); assert.ok(rules.moodTip(90) > rules.moodTip(10));
+});
+test('jobs pay only when the terms are met', () => {
+  assert.equal(rules.jobPay({ job: 'smooth', hits: 1 }), 1); assert.ok(rules.jobPay({ job: 'smooth', hits: 0 }) > 1);
+  assert.equal(rules.jobPay({ job: 'stunts', stunts: 1, want: 2 }), 1); assert.ok(rules.jobPay({ job: 'stunts', stunts: 2, want: 2 }) > 1); assert.equal(rules.jobPay({ job: 'rush' }), 2);
+  const R = map.rng(2), seen = new Set(Array.from({ length: 300 }, () => rules.pickJob(R))); assert.equal(seen.size, 5);
 });

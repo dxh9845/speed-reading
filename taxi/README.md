@@ -26,6 +26,22 @@ steering slider and analogue Gas and Brake pedals.
   while someone is aboard. A hard crash ends the combo.
 - **Start shift** is against the clock; **Free drive** has none.
 
+## Playing
+
+- **Passengers** have a temper and a mood, shown by the face on the fare card.
+  Crashes lower it, other cars worst of all; stunts raise it. It sets the tip,
+  and at zero they walk out without paying.
+- **Jobs** are signed over people's heads: rush, smooth ride, stunts, and groups
+  with up to three stops.
+- **Moves:** drift, Glow, hop, and a launch (hold Drift while stopped, let go).
+- **Modes:** arcade clock, 3, 5 or 10 minutes, a 90-second stunt run, free drive.
+- **Cabs:** Ember (balanced), Skipper (nimble), Big Bertha (fast and heavy).
+- **Shortcuts** are alleys through blocks, between green gateposts and dashed
+  green on the map.
+
+Prices, moods, jobs, modes and cabs are all tables in `js/rules.js`; passengers
+and their lines are in `js/people.js`.
+
 ## Towns
 
 | Town | Roads |

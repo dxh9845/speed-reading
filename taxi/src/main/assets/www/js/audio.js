@@ -54,8 +54,15 @@ export function play(name, k = 1) {
     near: () => tone('sine', 700 + k * 90, 1300 + k * 90, 0.16, 0.2), stunt: () => run([79, 84], 0.05), tick: () => tone('square', 1100, 1100, 0.05, 0.1),
     crash: () => { hiss(900, 0.35, Math.min(0.9, k / 25)); tone('square', 130, 38, 0.25, 0.35); }, crate: () => { hiss(2500, 0.12, 0.3); tone('triangle', 260, 120, 0.1, 0.3); },
     land: () => { hiss(500, 0.2, 0.5); tone('sine', 110, 45, 0.18, 0.5); }, boost: () => { hiss(3000, 0.5, 0.25); tone('sawtooth', 160, 520, 0.4, 0.1); },
+    hop: () => tone('sine', 220, 520, 0.16, 0.3), launch: () => { hiss(1800, 0.5, 0.4); tone('sawtooth', 90, 300, 0.35, 0.16); },
     horn: () => { tone('square', 392, 392, 0.22, 0.08); tone('square', 494, 494, 0.22, 0.08); },
   })[name]?.();
+}
+
+/** A few mumbled syllables. Small people sound higher; cross ones growl downwards. */
+export function babble(pitch, cross) {
+  if (!ctx || ctx.state !== 'running') return;
+  for (let i = 0, n = 3 + Math.floor(Math.random() * 3); i < n; i++) { const f = pitch * (0.85 + Math.random() * 0.35); tone(cross ? 'sawtooth' : 'triangle', f, f * (cross ? 0.72 : 1.18), 0.09, cross ? 0.09 : 0.2, ctx.currentTime + i * 0.105); }
 }
 
 // Soundtrack: a sixteen-step groove over four chords, with the lead line

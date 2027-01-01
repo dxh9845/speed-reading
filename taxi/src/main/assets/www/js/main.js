@@ -3,13 +3,13 @@ import { buildCity, layout, heightAt, baseHeight, route, randomStop, inBuilding,
 import { MAPS, THEMES, defineMap } from './maps.js';
 import { createCab, stepCab } from './vehicle.js';
 import * as rules from './rules.js';
-import { buildScenery } from './scenery.js';
+import { buildScenery, sign } from './scenery.js';
 import { cabModel, vertexLambert } from './models.js';
 import { inventPerson } from './people.js';
 import { createFigure } from './figure.js';
 import { createTraffic } from './traffic.js';
 import { createInput } from './input.js';
-import { startAudio, setVolumes, suspendAudio, resumeAudio, engineSound, play } from './audio.js';
+import { startAudio, setVolumes, suspendAudio, resumeAudio, engineSound, play, babble } from './audio.js';
 
 const $ = s => document.querySelector(s), body = document.body;
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -18,7 +18,10 @@ const buzz = ms => { try { if (opt.haptics) navigator.vibrate?.(ms); } catch { /
 // ---- saved options ---------------------------------------------------------
 const store = { get(k) { try { return JSON.parse(localStorage.getItem('lantern.' + k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem('lantern.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
 const opt = { autoGas: false, steering: 1, stick: true, music: true, sfx: true, haptics: true, lefty: false, high: true, ...store.get('options') };
-const bests = Object.fromEntries(MAPS.map(m => [m.id, store.get('best.' + m.id) || (m.id === 'wickport' && store.get('best')) || 0]));
+// Best scores are kept per town and per way of playing.
+const bestKey = () => 'best.' + where + (mode.id === 'shift' ? '' : '.' + mode.id);
+const best = (k = bestKey()) => store.get(k) || (k === 'best.wickport' && store.get('best')) || 0;
+let mode = rules.MODES.find(m => m.id === store.get('mode')) || rules.MODES[0], spec = rules.CABS.find(c => c.id === store.get('cab')) || rules.CABS[0];
 let where = MAPS.some(m => m.id === store.get('map')) ? store.get('map') : 'wickport', seed = store.get('seed') || 5;
 const OPTIONS = [['autoGas', 'Auto gas'], ['music', 'Music'], ['sfx', 'Sound'], ['haptics', 'Vibration'], ['lefty', 'Swap sides'], ['high', 'Shadows']];
 function layoutButton() {
@@ -49,7 +52,12 @@ sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0012; sun.shadow.normal
 // The town never moves, so its shadows are rendered once and reused.
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
 
-const model = cabModel(); scene.add(model.group);
+let model;
+function setCab(c) {
+  if (model) { scene.remove(model.group); model.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); }
+  spec = c; store.set('cab', c.id); model = cabModel(c); scene.add(model.group); if (cab) tune(cab);
+}
+const tune = c => Object.assign(c, { top: spec.top, accel: spec.accel, hold: spec.grip, hop: spec.hop });
 let city, sky, traffic, world, theme, crates = [];
 /** Swaps in a town, freeing the last one. */
 function loadMap(id, n = seed) {
@@ -64,7 +72,7 @@ function loadMap(id, n = seed) {
 }
 const newCrates = barriers => { crates = [...city.crates, ...barriers].slice(0, CRATES).map(c => ({ ...c, y: baseHeight(c.x, c.z) + 0.6, vx: 0, vy: 0, vz: 0, r: 0, out: 0 })); crates.forEach((c, i) => crateMesh.setColorAt(i, C.set(c.barrier ? (i % 2 ? '#fff0e0' : '#ff5a3d') : '#e0a060'))); crateMesh.instanceColor.needsUpdate = true; };
 /** Begin in lane on a good long open road. */
-function startCab() { const e = city.edges.filter(q => !q.closed && q.kind !== 'dirt' && landAt(city, q.pts[4].x, q.pts[4].z) > 4).reduce((a, q) => (q.len > a.len ? q : a)), p = beside(e, e.cutA + 6, e.w / 2); return createCab(p.x, p.z, Math.atan2(p.tx, p.tz)); }
+function startCab() { const e = city.edges.filter(q => !q.closed && q.kind !== 'dirt' && landAt(city, q.pts[4].x, q.pts[4].z) > 4).reduce((a, q) => (q.len > a.len ? q : a)), p = beside(e, e.cutA + 6, e.w / 2); return tune(createCab(p.x, p.z, Math.atan2(p.tx, p.tz))); }
 const input = createInput(document);
 
 const M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), SC = new T.Vector3(), E = new T.Euler(), C = new T.Color();
@@ -82,25 +90,34 @@ const columns = instanced(new T.CylinderGeometry(5.7, 5.7, 1, 20, 1, true).trans
 
 // Every waiting passenger is a one-off mesh, built when they turn up.
 const skinMat = vertexLambert(), figures = new Map();
+/** Everyone in a party, with room to stand. */
+const party = f => [f, ...f.pals].map((p, i) => [p.who, { ...f.stop, wx: f.stop.wx - f.stop.ax * i * 1.9, wz: f.stop.wz - f.stop.az * i * 1.9 }, i ? 'plain' : f.job]);
 function drawPeople() {
-  const here = (G?.ride ? [] : G?.fares || []).map(f => [f.who, f.stop]);
-  if (G?.leaving && time < G.leaving.until) here.push([G.leaving.who, G.leaving.stop]);
-  const keep = new Set(here.map(h => h[0])); (G?.fares || []).forEach(f => keep.add(f.who));
-  for (const [who, f] of figures) { f.group.visible = false; if (!keep.has(who)) { scene.remove(f.group); f.dispose(); figures.delete(who); } }
-  for (const [who, s] of here) {
-    let f = figures.get(who); if (!f) { figures.set(who, f = createFigure(who.look, skinMat)); scene.add(f.group); }
-    f.group.visible = true; f.group.rotation.y = Math.atan2(cab.x - s.wx, cab.z - s.wz); f.group.position.set(s.wx, baseHeight(s.wx, s.wz) + f.pose(time), s.wz);
+  const here = G?.ride ? [] : (G?.fares || []).flatMap(party);
+  if (G?.leaving && time < G.leaving.until) here.push([G.leaving.who, G.leaving.stop, 'plain']);
+  const keep = new Set(here.map(h => h[0])); (G?.fares || []).forEach(f => party(f).forEach(h => keep.add(h[0])));
+  for (const [who, f] of figures) { f.group.visible = false; if (f.sign) f.sign.visible = false; if (!keep.has(who)) { scene.remove(f.group); f.dispose(); if (f.sign) { scene.remove(f.sign); f.sign.material.map.dispose(); f.sign.material.dispose(); } figures.delete(who); } }
+  for (const [who, s, job] of here) {
+    let f = figures.get(who); if (!f) { figures.set(who, f = createFigure(who.look, skinMat)); scene.add(f.group); const j = rules.JOBS[job]; if (j.sign) { f.sign = sign(j.sign, j.color, 11); scene.add(f.sign); } }
+    const y = baseHeight(s.wx, s.wz); f.group.visible = true; f.group.rotation.y = Math.atan2(cab.x - s.wx, cab.z - s.wz); f.group.position.set(s.wx, y + f.pose(time), s.wz);
+    if (f.sign && job !== 'plain') { f.sign.visible = true; f.sign.position.set(s.wx, y + 6, s.wz); }
   }
 }
 /** Photographs the passenger for the fare card, using the game's own renderer. */
 const studio = new T.Scene(), lens = new T.PerspectiveCamera(30, 1, 0.1, 30); studio.add(new T.HemisphereLight('#ffffff', '#a58fc0', 3.2));
 { const key = new T.DirectionalLight('#ffe0b8', 2.2); key.position.set(2, 3, 4); studio.add(key); }
+function snap(group, canvas, back) {
+  const g = canvas.getContext('2d'), { width: W, height: H } = canvas; studio.add(group); lens.aspect = W / H; lens.updateProjectionMatrix();
+  renderer.setViewport(0, 0, W / scale, H / scale); renderer.setClearColor(back, 1); renderer.clear(); renderer.render(studio, lens);
+  g.drawImage(renderer.domElement, 0, renderer.domElement.height - H, W, H, 0, 0, W, H);
+  renderer.setViewport(0, 0, innerWidth, innerHeight); studio.remove(group);
+}
 function portrait(who) {
-  const f = createFigure(who.look, skinMat), px = 128 / scale, c = $('#fare .face'), g = c.getContext('2d'), k = f.group.scale.x;
-  f.pose(0); f.group.rotation.y = 0.25; studio.add(f.group); lens.position.set(0, 2.2 * k, 5 * k * 0.75); lens.lookAt(0, 2.02 * k, 0);
-  renderer.setViewport(0, 0, px, px); renderer.setClearColor(who.look.accent, 1); renderer.render(studio, lens);
-  g.drawImage(renderer.domElement, 0, renderer.domElement.height - 128, 128, 128, 0, 0, 128, 128);
-  renderer.setViewport(0, 0, innerWidth, innerHeight); studio.remove(f.group); f.dispose();
+  const f = createFigure(who.look, skinMat), k = f.group.scale.x;
+  f.pose(0); f.group.rotation.y = 0.25; lens.position.set(0, 2.2 * k, 5 * k * 0.75); lens.lookAt(0, 2.02 * k, 0); snap(f.group, $('#fare .face'), who.look.accent); f.dispose();
+}
+function cabPhoto() {
+  const m = cabModel(spec); m.group.rotation.y = 0.7; lens.position.set(0, 4.2, 11); lens.lookAt(0, 1.55, 0); snap(m.group, $('#cab canvas'), '#4a3d78'); m.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
 }
 const crateMesh = instanced(new T.BoxGeometry(1.2, 1.2, 1.2), new T.MeshLambertMaterial(), CRATES);
 const TRAIL = 22;
@@ -135,63 +152,109 @@ let state = 'load', cab, time = 0, shake = 0, G;
 const combo = rules.createCombo();
 const setState = s => { state = body.dataset.state = s; input.clear(); if (s !== 'play') engineSound(0, 0, 0, 0, false); };
 
-function newFare(taken = []) {
+function newFare(taken = [], job = rules.pickJob()) {
+  const met = taken.flatMap(f => [f.who, ...f.pals.map(p => p.who)]), someone = () => { const who = inventPerson(Math.random, met, rules.JOBS[job].temper); met.push(who); return who; };
   for (let tries = 0; ; tries++) {
     const stop = randomStop(city), goal = pick(city.landmarks);
     if (tries < 60 && (taken.some(f => Math.hypot(f.stop.x - stop.x, f.stop.z - stop.z) < 50) || Math.hypot(stop.x - cab.x, stop.z - cab.z) < 30)) continue;
-    const d = route(city, stop.x, stop.z, 0, goal.stop).length;
-    if (d < 110) continue;
-    return { stop, goal, dist: d, cls: rules.classOf(d), who: inventPerson(Math.random, taken.map(f => f.who)) };
+    const d = route(city, stop.x, stop.z, 0, goal.stop).length; if (d < 110) continue;
+    const q = beside(stop.e, stop.s, 0), pals = [];
+    Object.assign(stop, { ax: q.tx, az: q.tz });
+    if (job === 'group') for (let n = 1 + Math.floor(Math.random() * 2), at = goal, k = 0; pals.length < n && k < 30; k++) {
+      const g = pick(city.landmarks), far = g === goal || pals.some(p => p.goal === g) ? 0 : route(city, at.stop.x, at.stop.z, 0, g.stop).length;
+      if (far > 90) { pals.push({ who: someone(), goal: g, dist: far }); at = g; }
+    }
+    return { stop, goal, dist: d, cls: rules.classOf(d), who: someone(), job, pals };
   }
 }
-function reset(mode) {
-  const barriers = roadworks(city, 2 + Math.round(city.edges.length / 40)); traffic.reroute(); cab = startCab();
-  G = { mode, clock: rules.START_CLOCK, cash: 0, done: 0, fares: [], ride: null, board: 0, path: null, pathT: 0, driftT: 0, airT: 0, bestCombo: 0, stunts: 0, tips: 0, tick: 0, end: 0 };
+function reset() {
+  const barriers = roadworks(city, 2 + Math.round(city.edges.length / 40)); cab = startCab(); traffic.reroute(cab);
+  G = { mode: mode.id, rule: mode, timed: mode.clock > 0, clock: mode.clock, angry: 0, say: null, mood: 0, rev: 0, launched: 0, alley: 0, cash: 0, done: 0, fares: [], ride: null, board: 0, path: null, pathT: 0, driftT: 0, airT: 0, bestCombo: 0, stunts: 0, tips: 0, tick: 0, end: 0 };
   // Always leave one easy fare just up the road.
-  const first = newFare(); let near = 1e9;
-  for (let k = 0; k < 60; k++) { const q = randomStop(city), d = route(city, cab.x, cab.z, cab.heading, q).length + (q.e.closed ? 999 : 0); if (d > 55 && d < near) { near = d; first.stop = q; } }
+  if (mode.fares) {
+  const first = newFare([], 'plain'); let near = 1e9;
+  for (let k = 0; k < 60; k++) { const q = randomStop(city), d = route(city, cab.x, cab.z, cab.heading, q).length + (q.e.closed ? 999 : 0); if (d > 55 && d < near) { near = d; first.stop = Object.assign(q, { ax: 0, az: 0 }); } }
   first.dist = route(city, first.stop.x, first.stop.z, 0, first.goal.stop).length; first.cls = rules.classOf(first.dist);
   G.fares.push(first); while (G.fares.length < WAITING) G.fares.push(newFare(G.fares));
+  }
   newCrates(barriers);
   combo.reset(); skidPos.fill(0); skidGeo.attributes.position.needsUpdate = true; camPos = null; hintFor = 9;
-  $('#pops').replaceChildren(); $('#fare').hidden = true; $('#best').textContent = bests[where] ? `Best $${bests[where]}` : '';
+  $('#pops').replaceChildren(); $('#quip').hidden = true; $('#fare').hidden = true; $('#best').textContent = best() ? `Best $${best()}` : '';
   startAudio(opt); setState('play');
 }
+/** Something a passenger says out loud once they are out of the cab. */
+function quip(text, cross = false) { const q = $('#quip'); q.textContent = `“${text}”`; q.className = cross ? 'cross' : ''; q.hidden = false; clearTimeout(quip.t); quip.t = setTimeout(() => { q.hidden = true; }, 2600); }
 function pop(text, color = '#fff0d9', big = false) {
+  if (big) document.querySelectorAll('#pops .lg').forEach(p => p.remove());
   const p = document.createElement('p'); p.textContent = text; p.style.color = color; if (big) p.className = 'lg';
-  p.style.top = (big ? -70 : $('#pops').querySelectorAll('p:not(.lg)').length % 3 * 30) + 'px';
+  p.style.top = (big ? -18 : 28 + $('#pops').querySelectorAll('p:not(.lg)').length % 3 * 30) + 'px';
   $('#pops').append(p); setTimeout(() => p.remove(), big ? 1900 : 1100);
 }
+const say = (text, secs = 3, cross = false) => { G.say = { text, until: time + secs }; if (opt.sfx && G.ride) babble(G.ride.pitch, cross); };
 function stunt(name, value) {
-  const mult = combo.add(); G.stunts++; G.bestCombo = Math.max(G.bestCombo, combo.count);
+  const mult = combo.add(), r = G.ride; G.stunts++; G.bestCombo = Math.max(G.bestCombo, combo.count);
   cab.glow = Math.min(1, cab.glow + 0.07 + value * 0.01);
   let label = name;
-  if (G.ride) { const tip = Math.round(value * mult); G.ride.tips += tip; label += ` +$${tip}`; }
+  if (r) {
+    const tip = Math.round(value * mult), was = r.mood; r.tips += tip; r.stunts++; label += ` +$${tip}`; r.mood = rules.moodAfterStunt(r.mood, r.who.temper);
+    if (r.job === 'stunts' && r.stunts === r.want) { pop('Stunts done!', '#ffc46b', true); play('pickup'); }
+    if (time > r.talk && (r.who.temper === 'thrill' || was < 75) && Math.random() < 0.6) { r.talk = time + 5; say(r.who.love); }
+  } else if (!G.rule.fares) { const won = Math.round(value * mult); G.cash += won; label += ` +$${won}`; }
   pop(label, '#3fe0c5'); play('near', Math.min(6, combo.count));
 }
-function crash(v) {
+/** Passengers feel every knock, and hitting another car is the worst. */
+function upset(v, car) {
+  const r = G.ride; if (!r || v < 6 || time < r.sore) return;
+  r.sore = time + 0.7; r.hits++; r.mood = rules.moodAfterHit(r.mood, r.who.temper, v * (car ? 1.2 : 0.8) * spec.soft);
+  if (r.job === 'smooth' && r.hits === 1) pop('Smooth ride lost', '#ff8f7d');
+  if (r.mood > 0) { r.talk = time + 3; say(r.who.ouch, 3, true); return; }
+  walkOut(pick(rules.BAIL)); G.angry++;
+}
+/** The ride ends here and nobody pays. */
+function walkOut(line) {
+  const { who } = G.ride, side = { x: cab.x, z: cab.z, wx: cab.x - Math.cos(cab.heading) * 3.4, wz: cab.z + Math.sin(cab.heading) * 3.4 };
+  say(line, 3, true); G.ride = null; G.leaving = { who, stop: side, until: time + 5 }; $('#fare').hidden = true; quip(line, true); pop('No pay', '#ff8f7d', true); play('fail'); combo.reset();
+}
+function crash(v, car = false) {
   if (v < 5) return;
   shake = Math.min(1, v / 26); play('crash', v); buzz(Math.min(90, v * 4));
   const fx = Math.sin(cab.heading), fz = Math.cos(cab.heading); burst(cab.x + fx * 2, cab.y + 1, cab.z + fz * 2, 8, ['#ffd98a', '#ff9a6a'], 6, 0.16);
   if (v > 9) { if (combo.count > 2) pop('Combo lost', '#ff8f7d'); combo.reset(); }
+  upset(v, car);
+}
+/** Hold Drift while stopped to wind up, let go to shoot off the line. True while winding up. */
+function launch(raw, dt) {
+  const still = cab.grounded && Math.abs(cab.speed) < 3 && !raw.brake;
+  if (raw.drift && (still || G.rev > 0) && cab.grounded && !raw.brake) {
+    G.rev += dt; cab.vx *= Math.exp(-12 * dt); cab.vz *= Math.exp(-12 * dt); shake = Math.max(shake, 0.16);
+    if (Math.random() < dt * 40) { const k = Math.random() < 0.5 ? 1 : -1; puff(cab.x - Math.sin(cab.heading) * 1.6 + Math.cos(cab.heading) * k, cab.y + 0.3, cab.z - Math.cos(cab.heading) * 1.6 - Math.sin(cab.heading) * k, 0, 1.6, 0, 0.6, 0.6, G.rev > 0.45 ? '#ffc46b' : '#d8c4d4'); }
+    return true;
+  }
+  if (G.rev > 0.45 && !raw.drift && !raw.brake) {
+    if (G.board > 0) return true;                       // still climbing in: go the moment they sit down
+    const v = 23 * Math.min(1.15, spec.accel); cab.vx = Math.sin(cab.heading) * v; cab.vz = Math.cos(cab.heading) * v; pop('Launch!', '#ffc46b'); play('launch'); buzz(40); shake = 0.35;
+  }
+  G.rev = 0; return false;
 }
 function step(dt) {
   time += dt;
-  const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autoGas), cmd = locked ? { steer: 0, gas: false, brake: false } : raw, was = cab.boosting;
+  const locked = G.board > 0, raw = self.__dev.drive?.() || input.read(opt.autoGas), cmd = launch(raw, dt) || locked ? { steer: 0, gas: 0, brake: 0 } : raw, was = cab.boosting;
   if (locked) { cab.vx *= Math.exp(-14 * dt); cab.vz *= Math.exp(-14 * dt); }
   if (G.mode === 'free') cab.glow = Math.min(1, cab.glow + dt * 0.05);
   if (raw.horn && !cab.honk) play('horn'); cab.honk = !!raw.horn; lookBack = !!raw.look; throttle = cmd.gas;
   stepCab(cab, cmd, dt, city, (e, v) => {
     if (e === 'hit') crash(v);
-    else { play('land'); buzz(25); shake = Math.max(shake, 0.25); for (let i = 0; i < 6; i++) puff(cab.x, cab.y + 0.2, cab.z, (Math.random() - 0.5) * 9, 1, (Math.random() - 0.5) * 9, 0.6, 0.5, '#c9aeb0'); if (v > 0.55) stunt(v > 1.1 ? 'Sky high!' : 'Air time', Math.round(v * 4)); }
+    else if (e === 'hop') { play('hop'); G.hopped = true; }
+    else { play('land'); buzz(25); shake = Math.max(shake, 0.25); for (let i = 0; i < 6; i++) puff(cab.x, cab.y + 0.2, cab.z, (Math.random() - 0.5) * 9, 1, (Math.random() - 0.5) * 9, 0.6, 0.5, '#c9aeb0'); if (v > (G.hopped ? 1.3 : 0.55)) stunt(v > 1.1 ? 'Sky high!' : 'Air time', Math.round(v * 4)); G.hopped = false; }
   });
   if (cab.boosting && !was) { play('boost'); buzz(20); }
   traffic.step(dt, cab, () => {});
-  traffic.contact(cab, time, (e, v) => { if (e === 'crash') { crash(v); play('horn'); } else stunt('Close one', 2); });
+  traffic.contact(cab, time, (e, v) => { if (e === 'crash') { crash(v, true); play('horn'); } else if (e === 'over') stunt('Right over!', 5); else stunt('Close one', 2); });
 
   if (cab.drifting && cab.slip > 0.16) G.driftT += dt;
   else { if (G.driftT > 0.55) stunt(G.driftT > 1.4 ? 'Long drift' : 'Drift', Math.round(1 + G.driftT * 3)); G.driftT = 0; }
   combo.tick(dt);
+  if (time > G.alley && Math.abs(cab.speed) > 14) for (const q of city.shortcuts) if (Math.hypot(q.x - cab.x, q.z - cab.z) < 6) { G.alley = time + 6; stunt('Shortcut', 3); }
 
   const v = Math.hypot(cab.vx, cab.vz);
   for (const c of crates) {
@@ -208,13 +271,27 @@ function step(dt) {
   } else lastSkid[0] = lastSkid[1] = null;
   if (cab.boosting && Math.random() < dt * 70) puff(cab.x - Math.sin(cab.heading) * 2.4, cab.y + 0.6, cab.z - Math.cos(cab.heading) * 2.4, -cab.vx * 0.1, 1, -cab.vz * 0.1, 0.4, 0.35, pick(['#ffc46b', '#ff8a5c', '#fff2c0']));
   shake = Math.max(0, shake - dt * 2.2);
-  if (G.mode === 'shift') clocks(dt);
-  passengers(dt);
+  if (G.timed) clocks(dt);
+  if (G.rule.fares) passengers(dt);
 }
 function clocks(dt) {
   if (G.board <= 0) G.clock = Math.max(0, G.clock - dt);
   if (G.clock < 10 && Math.ceil(G.clock) !== G.tick) { G.tick = Math.ceil(G.clock); if (G.tick) play('tick'); }
   if (G.clock <= 0) { G.end += dt; if (G.end > 0.4) finish(); }
+}
+/** Sets off with one passenger; `rest` are friends still waiting for their own stops. */
+function startLeg(f, rest, first = true) {
+  const wait = Math.round(rules.patience(f.dist, G.done) * (rules.JOBS[f.job].time || 1)), add = G.rule.add ? rules.pickupTime(f.dist, G.done) : 0;
+  const kid = f.who.look.height; G.ride = { ...f, rest, size: first ? 1 + rest.length : f.size, wait, left: wait, tips: 0, mood: 65, hits: 0, stunts: 0, want: rules.stuntsWanted(f.dist), sore: 0, talk: time + 5, pitch: 260 / kid ** 2 * (0.85 + Math.random() * 0.3) };
+  G.clock += add; G.board = 0.7; G.path = null; target = f.goal.stop; play('pickup'); buzz(30); pop(add ? `+${add}s` : first ? 'All aboard' : 'Next stop', '#ffc46b', true); $('#fare').hidden = false; portrait(f.who);
+  const name = f.goal.name; $('#fare b').textContent = name; say(f.who.need(/Beach$/.test(name) ? name : 'the ' + name), 6);
+}
+/** One line on how the job is going. */
+function jobNote(r) {
+  if (r.size > 1) return r.rest.length ? `${r.who.name}, then ${r.rest.length} more` : `${r.who.name}, last of the group`;
+  if (r.job === 'smooth') return r.hits ? 'Smooth ride bonus lost' : 'No crashes: 60% bonus';
+  if (r.job === 'stunts') return r.stunts >= r.want ? 'Stunts done: 60% bonus' : `Stunts ${r.stunts} of ${r.want}: 60% bonus`;
+  return r.job === 'rush' ? 'In a rush: double pay' : `${r.who.name}, ${r.who.role}`;
 }
 let target = null, lookBack = false, throttle = 0;
 function passengers(dt) {
@@ -224,28 +301,25 @@ function passengers(dt) {
   if (!r) {
     target = null; let d = 1e9; for (const f of G.fares) { const q = near(f.stop); if (q < d) { d = q; target = f.stop; } }
     const f = G.fares.find(k => near(k.stop) < 7);
-    if (f && slow) {
-      G.fares[G.fares.indexOf(f)] = newFare(G.fares);
-      const wait = rules.patience(f.dist, G.done), add = rules.pickupTime(f.dist, G.done);
-      G.ride = { ...f, wait, left: wait, tips: 0 }; G.clock += add; G.board = 0.7; G.path = null; target = f.goal.stop; play('pickup'); buzz(30);
-      pop(G.mode === 'shift' ? `+${add}s` : 'All aboard', '#ffc46b', true); $('#fare').hidden = false;
-      portrait(f.who); $('#fare b').textContent = f.goal.name; $('#fare span').textContent = `${f.who.name}, ${f.who.bit}`;
-    }
+    if (f && slow) { G.fares[G.fares.indexOf(f)] = newFare(G.fares); startLeg(f, f.pals); }
     return;
   }
   target = r.goal.stop;
-  if (G.mode === 'shift') r.left -= dt;
-  if (r.left <= 0) { G.ride = null; $('#fare').hidden = true; pop(pick(rules.SAD), '#ff8f7d', true); play('fail'); combo.reset(); return; }
+  if (G.timed) r.left -= dt;
+  if (r.mood < 65 && time > r.sore + 2) r.mood = Math.min(65, r.mood + dt * 1.5);   // calm driving is forgiven
+  if (r.left <= 0) { walkOut(pick(rules.SAD)); return; }
   if (near(target) < 7.5 && slow) {
-    const b = rules.dropBonus(r.left, r.wait), pay = Math.round(rules.farePrice(r.dist) * b.tip) + r.tips;
-    G.cash += pay; G.tips += r.tips; G.done++; G.clock += b.time; G.ride = null; G.board = 0.7; $('#fare').hidden = true; play('drop'); buzz([30, 40, 60]);
-    pop(`${b.word} $${pay}`, '#ffc46b', true); pop(r.who.bye); G.leaving = { who: r.who, stop: target, until: time + 5 }; burst(cab.x, cab.y + 2.5, cab.z, 26, ['#ff6b57', '#3fe0c5', '#ffd98a', '#f78fb3'], 8, 0.24);
+    const b = rules.dropBonus(r.left, r.wait), won = rules.jobDone(r), last = r.size > 1 && !r.rest.length ? r.size * 8 : 0;
+    const pay = Math.round(rules.farePrice(r.dist) * b.tip * rules.moodTip(r.mood) * rules.jobPay(r)) + r.tips + last;
+    G.cash += pay; G.tips += r.tips; G.done++; if (G.rule.add) G.clock += b.time; G.ride = null; G.board = 0.7; $('#fare').hidden = true; play('drop'); buzz([30, 40, 60]);
+    pop(`${last ? 'Whole group!' : won ? 'Job done!' : b.word} $${pay}`, '#ffc46b', true); quip(r.mood < 30 ? 'I am not riding with you again.' : r.who.bye, r.mood < 30); G.leaving = { who: r.who, stop: target, until: time + 5 }; burst(cab.x, cab.y + 2.5, cab.z, 26, ['#ff6b57', '#3fe0c5', '#ffd98a', '#f78fb3'], 8, 0.24);
+    const [next, ...rest] = r.rest; if (next) startLeg({ ...next, job: 'group', size: r.size, cls: rules.classOf(next.dist), pals: [], stop: target }, rest, false);
   }
 }
 function finish() {
-  const record = G.mode === 'shift' && G.cash > bests[where]; if (record) store.set('best.' + where, bests[where] = G.cash);
+  const record = G.timed && G.cash > best(); if (record) store.set(bestKey(), G.cash);
   $('#total').textContent = `$${G.cash}`; $('#rank').textContent = rules.rankFor(G.cash) + (record ? ', and a new best' : '');
-  $('#stats').innerHTML = [['Fares', G.done], ['Tips', `$${G.tips}`], ['Stunts', G.stunts], ['Longest combo', G.bestCombo]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('#stats').innerHTML = [...(G.rule.fares ? [['Fares', G.done], ['Tips', `$${G.tips}`], ['Walked out', G.angry]] : []), ['Stunts', G.stunts], ['Longest combo', G.bestCombo]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   setState('over'); play('drop');
 }
 
@@ -328,16 +402,24 @@ function drawBase() {
   const g = mapBase.getContext('2d'), q = 264 / 66; g.clearRect(0, 0, 264, 264); g.fillStyle = '#2f2550d0'; g.beginPath(); g.roundRect(0, 0, 264, 264, 34); g.fill();
   g.fillStyle = '#6f5f9a70'; for (let i = 0; i < 66; i++) for (let j = 0; j < 66; j++) if (landAt(city, ((i + 0.5) * q - 132) / 126 * (city.E - 50), ((j + 0.5) * q - 132) / 126 * (city.E - 50)) > 0) g.fillRect(i * q, j * q, q + 0.3, q + 0.3);
   drawRoads(g, city.edges, mp, 1);
+  g.strokeStyle = '#3fe0c5'; g.lineWidth = 4; g.setLineDash([3, 7]); for (const q of city.shortcuts) { g.beginPath(); g.moveTo(mp(q.a.x), mp(q.a.z)); g.lineTo(mp(q.b.x), mp(q.b.z)); g.stroke(); } g.setLineDash([]);
 }
 function drawRoads(g, edges, f, k) { g.lineCap = g.lineJoin = 'round'; for (const e of edges) { g.strokeStyle = e.kind === 'dirt' ? '#c0905f' : '#b7a8dc'; g.lineWidth = e.w * 0.75 * k; g.beginPath(); e.pts.forEach((p, i) => (i % 2 && i < e.pts.length - 1 ? 0 : g[i ? 'lineTo' : 'moveTo'](f(p.x), f(p.z)))); g.stroke(); } }
+/** The passenger's face: green and grinning down to red and scowling. */
+function drawMood(m) {
+  const tier = m >= 80 ? 3 : m >= 50 ? 2 : m >= 25 ? 1 : 0, c = $('#mood'); if (+c.dataset.tier === tier) return; c.dataset.tier = tier; c.setAttribute('aria-label', ['Furious', 'Annoyed', 'Content', 'Thrilled'][tier]);
+  const g = c.getContext('2d'); g.clearRect(0, 0, 72, 72); g.fillStyle = ['#ff6b57', '#ffa85c', '#ffd98a', '#3fe0c5'][tier]; g.beginPath(); g.arc(36, 36, 33, 0, 7); g.fill();
+  g.strokeStyle = g.fillStyle = '#2f2550'; g.lineWidth = 6; g.lineCap = 'round'; for (const k of [-1, 1]) { g.beginPath(); g.arc(36 + k * 12, 30, 5, 0, 7); g.fill(); if (!tier) { g.beginPath(); g.moveTo(36 + k * 21, 15); g.lineTo(36 + k * 7, 22); g.stroke(); } }
+  g.beginPath(); g.moveTo(21, [54, 51, 46, 43][tier]); g.quadraticCurveTo(36, [40, 45, 55, 64][tier], 51, [54, 51, 46, 43][tier]); if (tier === 3) { g.closePath(); g.fill(); } g.stroke();
+}
 let hudT = 0, hintFor = 0; const shown = {};
 const put = (sel, v) => { if (shown[sel] !== v) { shown[sel] = v; $(sel).textContent = v; } };
 function drawHud(dt) {
   if ((hudT -= dt) > 0) return; hudT = 0.06;
-  put('#cash b', `$${G.cash}`); put('#clock', G.mode === 'free' ? '∞' : String(Math.ceil(G.clock))); $('#clock').classList.toggle('low', G.mode === 'shift' && G.clock < 10);
-  $('#glow').style.strokeDasharray = `${cab.glow * 100} 100`; $('#combo').hidden = combo.count < 2; put('#combo', `Combo ${combo.count}, tips ×${combo.mult}`);
-  if (G.ride) { put('#fare em', G.mode === 'free' ? '' : String(Math.ceil(G.ride.left))); $('#fare .bar i').style.transform = `scaleX(${G.ride.left / G.ride.wait})`; $('#fare .bar i').style.background = G.ride.left / G.ride.wait > 0.3 ? '#3fe0c5' : '#ff6b57'; }
-  hintFor -= 0.06; put('#hint', G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Hold Drift in corners.' : '') : `${opt.stick ? 'Push the stick up to drive, down to brake.' : 'Press Gas to drive, higher for more.'} Stop in a glowing ring to pick someone up`);
+  put('#cash b', `$${G.cash}`); put('#clock', G.timed ? (G.clock > 99 ? `${Math.floor(Math.ceil(G.clock) / 60)}:${String(Math.ceil(G.clock) % 60).padStart(2, '0')}` : String(Math.ceil(G.clock))) : '∞'); $('#clock').classList.toggle('low', G.timed && G.clock < 10);
+  $('#glow').style.strokeDasharray = `${cab.glow * 100} 100`; $('#combo').hidden = combo.count < 2; put('#combo', `Combo ${combo.count}, ${G.rule.fares ? 'tips ' : ''}×${combo.mult}`);
+  if (G.ride) { put('#fare em', G.timed ? String(Math.ceil(G.ride.left)) : ''); put('#fare span', G.say && time < G.say.until ? `“${G.say.text}”` : jobNote(G.ride)); drawMood(G.ride.mood); $('#fare .bar i').style.transform = `scaleX(${G.ride.left / G.ride.wait})`; $('#fare .bar i').style.background = G.ride.left / G.ride.wait > 0.3 ? '#3fe0c5' : '#ff6b57'; }
+  hintFor -= 0.06; put('#hint', !G.rule.fares ? (G.stunts < 3 ? 'Jump, drift and squeeze past traffic. Chain stunts to multiply your score.' : '') : G.done || G.ride ? (hintFor > 0 && G.ride && !G.done ? 'Follow the lantern trail. Crashes upset your passenger.' : '') : `${opt.stick ? 'Push the stick up to drive.' : 'Press Gas to drive.'} Stop in a ring to pick someone up.`);
   if (G.ride && !shown.ride) { hintFor = 6; } shown.ride = !!G.ride;
   const g = mapCtx; g.clearRect(0, 0, 264, 264); g.drawImage(mapBase, 0, 0); g.strokeStyle = '#ff5a3d'; g.lineWidth = 6; for (const e of city.edges) if (e.closed) { const p = e.pts[e.pts.length >> 1], x = mp(p.x), y = mp(p.z); g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.moveTo(x + 6, y - 6); g.lineTo(x - 6, y + 6); g.stroke(); }
   if (G.ride) {
@@ -378,14 +460,18 @@ function drawCards() {
     const here = id === where, def = here ? city.def : defineMap(id, seed), b = document.createElement('button'), c = document.createElement('canvas'), t = document.createElement('b'), n = document.createElement('span'), g = c.getContext('2d'); c.width = 176; c.height = 104;
     const edges = here ? city.edges : layout(def).edges, m = 1.06 * Math.max(...edges.flatMap(e => e.pts.map(p => Math.max(Math.abs(p.x), Math.abs(p.z)))));
     g.translate(88, 52); drawRoads(g, edges, v => v / m * 50, 0.42);
-    t.textContent = id === 'uncharted' ? 'Uncharted' : def.name; n.textContent = id === 'uncharted' && here ? 'Tap for a new town' : bests[id] ? `Best $${bests[id]}` : 'No shifts yet';
+    const got = best(bestKey().replace('best.' + where, 'best.' + id));
+    t.textContent = id === 'uncharted' ? 'Uncharted' : def.name; n.textContent = id === 'uncharted' && here ? 'Tap for a new town' : got ? `Best $${got}` : 'No score yet';
     b.append(c, t, n); b.className = here ? 'here' : ''; b.setAttribute('aria-pressed', here); b.onclick = () => { if (id === 'uncharted' && here) travel(id, 1 + Math.floor(Math.random() * 1e6)); else if (!here) travel(id); }; return b;
   }));
-  $('#blurb').textContent = `${city.def.name}. ${city.def.blurb}`;
+  $('#blurb').textContent = `${city.def.name}. ${city.def.blurb}`; $('#mode b').textContent = mode.name; $('#cab b').textContent = spec.name; cabPhoto();
 }
+const after = (list, x) => list[(list.indexOf(x) + 1) % list.length];
+$('#mode').onclick = () => { mode = after(rules.MODES, mode); store.set('mode', mode.id); drawCards(); $('#blurb').textContent = `${mode.name}. ${mode.about}.`; };
+$('#cab').onclick = () => { setCab(after(rules.CABS, spec)); drawCards(); $('#blurb').textContent = `${spec.name}. ${spec.about}.`; };
 const pause = () => { if (state === 'play') { setState('paused'); suspendAudio(); } };
 const resume = () => { resumeAudio(); last = performance.now(); setState('play'); };
-$('#start').onclick = $('#again').onclick = () => reset('shift'); $('#cruise').onclick = () => reset('free');
+$('#start').onclick = $('#again').onclick = reset;
 $('#pause').onclick = pause; $('#resume').onclick = resume; $('#quit').onclick = () => { resumeAudio(); finish(); }; $('#home').onclick = menu; $('#settings').onclick = () => $('#menu').classList.toggle('open');
 addEventListener('keydown', e => { if (e.repeat) return; if (e.code === 'Escape' || e.code === 'KeyP') state === 'play' ? pause() : state === 'paused' && resume(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); suspendAudio(); } else if (state !== 'paused') resumeAudio(); });
@@ -394,4 +480,4 @@ self.LanternCab = { pause, back() { if (state === 'play') pause(); else if (stat
 // Hooks for the browser tests: `drive` replaces player input.
 self.__dev = { drive: null, get cab() { return cab; }, get G() { return G; }, get city() { return city; }, get traffic() { return traffic; }, renderer, loadMap, menu, get state() { return state; }, step, route: (...a) => route(city, ...a) };
 
-applyOptions(); resize(); loadMap(where); menu(); requestAnimationFrame(frame);
+setCab(spec); applyOptions(); resize(); loadMap(where); menu(); requestAnimationFrame(frame);

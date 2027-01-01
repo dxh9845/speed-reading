@@ -7,7 +7,7 @@ export function createInput(root) {
   let steer = 0, push = 0, id = null, x0 = 0, y0 = 0, lastGas = 0, gasUp = -1e9;
   const KEY = {
     ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake',
-    Space: 'drift', ShiftLeft: 'boost', ShiftRight: 'boost', KeyH: 'horn', KeyC: 'look',
+    Space: 'drift', ShiftLeft: 'boost', ShiftRight: 'boost', KeyH: 'horn', KeyC: 'look', KeyF: 'hop',
   };
   addEventListener('keydown', e => { if (KEY[e.code]) { keys[KEY[e.code]] = 1; if (document.body.dataset.state === 'play') e.preventDefault(); } });
   addEventListener('keyup', e => { if (KEY[e.code]) keys[KEY[e.code]] = 0; });
@@ -73,7 +73,7 @@ export function createInput(root) {
       return {
         steer: steer || ax || (keys.r || 0) - (keys.l || 0), brake,
         gas: brake ? 0 : autoGas ? 1 : Math.max(push, any('gas', 7, 0), held.drift ? held.carry || 0 : 0),
-        drift: drift > 0, boost: any('boost', 2) > 0, horn: any('horn', 3) > 0, look: any('look', 4) > 0,
+        drift: drift > 0, boost: any('boost', 2) > 0, horn: any('horn', 3) > 0, look: any('look', 4) > 0, hop: any('hop', 12, 11) > 0,
       };
     },
   };

@@ -23,7 +23,7 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #fare b, #fare span { display: block; line-height: 1.15; }
 #fare b { font: 400 16px/1.15 Bungee; color: var(--lamp); }
 #fare span { font-size: 14px; }
-#fare em { font: 400 24px/1 Bungee; }
+#fare em { font: 400 24px/1 Bungee; font-style: normal; } #fare .right { display: grid; justify-items: center; gap: 3px; min-width: 38px; } #mood { width: 32px; height: 32px; } #fare span { min-height: 2.3em; }
 .face { width: 56px; height: 56px; border-radius: 14px; }
 .bar { grid-column: 1/-1; height: 6px; border-radius: 3px; background: #ffffff26; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--teal); transform-origin: left; }
@@ -31,8 +31,11 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #pops p { position: absolute; left: 0; right: 0; font: 400 26px/1.1 Bungee; animation: pop 1.1s forwards; }
 #pops p.lg { font-size: 38px; animation-duration: 1.9s; }
 @keyframes pop { 0% { transform: translateY(24px) scale(.5); opacity: 0; } 14% { transform: none; opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-56px); opacity: 0; } }
+#quip { position: absolute; left: 50%; top: calc(var(--t) + 58px); transform: translateX(-50%); max-width: min(420px, 62vw); padding: 10px 16px; border-radius: 14px; background: var(--cream); color: var(--ink); text-shadow: none; text-align: center; }
+#quip.cross { background: #ffb3a5; }
+#fare:not([hidden]) ~ #quip { top: calc(var(--t) + 146px); }
 #combo { position: absolute; left: var(--l); top: calc(var(--t) + 66px); font: 400 22px/1 Bungee; color: var(--teal); }
-#hint { position: absolute; left: 0; right: 0; bottom: calc(var(--b) + 8px); text-align: center; padding: 0 36% 0 28%; }
+#hint { position: absolute; left: 0; right: 0; bottom: calc(var(--b) + 8px); text-align: center; padding: 0 41% 0 26%; }
 #steer { position: absolute; left: 0; bottom: 0; width: 46%; height: 62%; touch-action: none; }
 #steer div { position: absolute; left: calc(var(--l) + 8px); bottom: calc(var(--b) + 12px); width: 184px; height: 84px; border-radius: 42px; background: #2f255080; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
 #steer i { width: 62px; height: 62px; border-radius: 50%; background: var(--cream); opacity: .92; }
@@ -54,10 +57,11 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 #pedals .gas { --full: #3fe0c5; --rest: #a9e8dcd9; right: 0; bottom: 0; height: 168px; }
 #pedals [data-pedal=brake] { --full: #ff6b57; --rest: #ffb3a5d9; right: 98px; bottom: 0; height: 104px; }
 #pedals [data-pedal=drift] { right: 194px; bottom: 0; }
+#pedals [data-pedal=hop] { right: 194px; bottom: 92px; background: #3fe0c5e0; }
 #pedals .boost { right: 101px; bottom: 114px; background: #2f2550d0; color: var(--lamp); }
 #pedals .boost.on { background: #5a3f7a; }
 [data-autogas='1'] #pedals .gas { display: none; }
-[data-autogas='1'] #pedals [data-pedal=brake] { right: 0; } [data-autogas='1'] #pedals .boost { right: 3px; } [data-autogas='1'] #pedals [data-pedal=drift] { right: 98px; }
+[data-autogas='1'] #pedals [data-pedal=brake] { right: 0; } [data-autogas='1'] #pedals .boost { right: 3px; } [data-autogas='1'] #pedals [data-pedal=drift] { right: 98px; } [data-autogas='1'] #pedals [data-pedal=hop] { right: 98px; }
 #extras { position: absolute; left: calc(var(--l) + 8px); bottom: calc(var(--b) + 106px); display: flex; gap: 8px; pointer-events: none; }
 #extras button { pointer-events: auto; touch-action: none; font-size: 13px; padding: 0 14px; min-height: 48px; background: #2f2550b0; color: var(--cream); }
 #extras button.on { background: var(--lamp); color: var(--ink); }
@@ -68,25 +72,29 @@ button:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
 [data-stick='1'] #pedals .lever { display: none; }
 [data-stick='1'] #pedals [data-pedal=drift] { right: 0; bottom: 0; width: 104px; height: 104px; font-size: 18px; }
 [data-stick='1'] #pedals .boost { right: 114px; bottom: 0; width: 92px; height: 92px; }
+[data-stick='1'] #pedals [data-pedal=hop] { right: 216px; bottom: 0; width: 80px; height: 80px; }
 [data-stick='1'] #extras { left: auto; right: var(--r); bottom: calc(var(--b) + 116px); }
 [data-lefty='1'] #extras { left: auto; right: calc(var(--r) + 8px); }
 [data-stick='1'][data-lefty='1'] #extras { right: auto; left: var(--l); }
 [data-lefty='1'] #pedals { right: auto; left: var(--l); }
 
-.panel { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; justify-content: center; align-items: flex-start; gap: 14px; padding: var(--t) calc(var(--r) + 12px) var(--b) calc(var(--l) + 28px); overflow: auto; touch-action: pan-y; }
+.panel { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; align-items: flex-start; gap: 14px; padding: var(--t) calc(var(--r) + 12px) var(--b) calc(var(--l) + 28px); overflow: auto; touch-action: pan-y; }
 [data-state=menu] #menu, [data-state=paused] #paused, [data-state=over] #over { display: flex; }
+.panel > :first-child { margin-top: auto; } .panel > :last-child { margin-bottom: auto; }   /* centred, but scrolls from the top when tall */
 #menu { background: linear-gradient(90deg, #2f2550e6, #2f255099 38%, #2f255000 64%); }
 #maps { display: grid; grid-template-columns: repeat(4, 124px); gap: 8px; }
 #maps button { display: grid; gap: 3px; justify-items: start; padding: 8px 10px; background: #2f2550c9; color: var(--cream); text-align: left; box-shadow: inset 0 0 0 2px #ffffff26; }
 #maps button.here { box-shadow: inset 0 0 0 3px var(--lamp); }
 #maps canvas { width: 100%; aspect-ratio: 176 / 104; }
 #maps b { font: 400 13px/1.1 Bungee; } #maps span { font: 600 13px/1.1 Barlow; color: var(--lamp); }
-#menu .opts { display: none; } #menu.open .opts { display: flex; } #menu.open #maps, #menu.open #blurb { display: none; }
+#menu .opts { display: none; } #menu.open .opts { display: flex; } #menu.open #maps, #menu.open #blurb { display: none; } #menu .go { margin-bottom: auto; } #menu.open .go { margin-bottom: 0; }
 #paused, #over { background: #2f2550e0; }
 h1 { font: 400 clamp(34px, 12vmin, 84px)/.9 Bungee; color: var(--lamp); text-shadow: 0 5px 0 #a8404f; }
 h2 { font: 400 38px/1 Bungee; color: var(--lamp); }
 .panel p { max-width: 34em; font-size: 18px; }
 .go, .opts { display: flex; flex-wrap: wrap; gap: 10px; }
+#menu .go { flex-wrap: nowrap; } .pick { display: grid; grid-auto-flow: column; grid-template-rows: auto auto; gap: 3px 10px; align-content: center; justify-items: start; padding: 6px 14px; text-align: left; white-space: nowrap; }
+.pick span { font: 600 13px/1 Barlow; } .pick b { font: 400 15px/1 Bungee; } .pick canvas { grid-row: 1 / 3; width: 64px; height: 40px; border-radius: 8px; align-self: center; }
 .big { background: var(--coral); color: #2b1330; font-size: 22px; padding: 18px 28px; }
 .opts button { font: 600 15px/1 Barlow; background: #ffffff1f; color: var(--cream); padding: 12px 14px; min-height: 44px; }
 .how { padding: 0 0 0 1.1em; max-width: 38em; font-size: 16px; }
@@ -96,11 +104,11 @@ h2 { font: 400 38px/1 Bungee; color: var(--lamp); }
 #loading { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: grid; place-items: center; background: var(--ink); font: 400 22px/1.3 Bungee; color: var(--lamp); text-align: center; padding: 20px; }
 body:not([data-state=load]) #loading { display: none; }
 @media (max-width: 520px) {
-  #maps { grid-template-columns: repeat(2, minmax(0, 150px)); } #menu { background: linear-gradient(#2f2550d9, #2f255066 60%, #2f2550b0); } #map { width: 92px; height: 92px; } #pause { right: var(--r); top: calc(var(--t) + 100px); }
-  #cash b { font-size: 24px; } #clock { font-size: 36px; } #fare { top: calc(var(--t) + 156px); width: 88vw; } #combo { top: calc(var(--t) + 56px); }
+  #maps { grid-template-columns: repeat(2, minmax(0, 150px)); } #menu .go { flex-wrap: wrap; } #menu { background: linear-gradient(#2f2550d9, #2f255066 60%, #2f2550b0); } #map { width: 92px; height: 92px; } #pause { right: var(--r); top: calc(var(--t) + 100px); }
+  #cash b { font-size: 24px; } #clock { font-size: 36px; } #fare { top: calc(var(--t) + 156px); width: 88vw; } #quip, #fare:not([hidden]) ~ #quip { top: calc(var(--t) + 260px); max-width: 84vw; } #combo { top: calc(var(--t) + 56px); }
   #steer div { width: 140px; height: 76px; padding: 0 12px; } #steer i { width: 48px; height: 48px; } #pedals { width: 176px; height: 250px; } #pedals .gas { height: 140px; width: 82px; } #pedals [data-pedal=brake] { right: 92px; width: 82px; } #pedals [data-pedal=drift], [data-autogas='1'] #pedals [data-pedal=drift] { right: 0; bottom: 150px; } #pedals .boost, [data-autogas='1'] #pedals .boost { right: 92px; bottom: 114px; }
   [data-stick='1'] #steer div { width: 158px; height: 158px; padding: 0; } [data-stick='1'] #steer i { width: 64px; height: 64px; }
   [data-stick='1'] #pedals [data-pedal=drift] { right: 0; bottom: 0; width: 92px; height: 92px; } [data-stick='1'] #pedals .boost { right: 98px; bottom: 0; width: 76px; height: 76px; }
-  #extras { bottom: calc(var(--b) + 100px); } #extras button { padding: 0 10px; } #hint { padding: 0 12px; bottom: 262px; }
+  #extras { bottom: calc(var(--b) + 100px); } #extras button { padding: 0 10px; } [data-stick='1'] #extras { bottom: calc(var(--b) + 176px); } [data-stick='1'] #pedals [data-pedal=hop] { right: 98px; bottom: 86px; width: 76px; height: 76px; } #pedals [data-pedal=hop], [data-autogas='1'] #pedals [data-pedal=hop] { right: 92px; bottom: 204px; } #hint { padding: 0 12px; bottom: 268px; }
 }
 @media (max-height: 420px) and (min-width: 521px) { .panel { gap: 10px; } .how { font-size: 14px; } #map { width: 104px; height: 104px; } #pause { right: calc(var(--r) + 114px); } #clock { font-size: 38px; } #fare { top: calc(var(--t) + 42px); } }

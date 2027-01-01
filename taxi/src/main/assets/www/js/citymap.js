@@ -104,7 +104,7 @@ export function heightAt(x, z) {
   let h = baseHeight(x, z);
   for (const r of cur.ramps) {
     const ox = x - r.x, oz = z - r.z, u = ox * r.dx + oz * r.dz, v = ox * r.dz - oz * r.dx;
-    if (Math.abs(u) <= r.len / 2 && Math.abs(v) <= r.w / 2) h += r.h * (u / r.len + 0.5);
+    if (Math.abs(u) <= r.len / 2 && Math.abs(v) <= r.w / 2) h += r.h * (r.hump ? 1 - Math.abs(u) / (r.len / 2) : u / r.len + 0.5);
   }
   return h;
 }
@@ -123,7 +123,7 @@ export function buildCity(id = 'wickport', seed = 1) {
   // Some drafts of a generated town do not work out: draw the next one.
   for (let k = 1; id === 'uncharted' && faults(net).length && k < 60; k++) { def = defineMap(id, seed + k * 7919); net = layout(def); }
   const E = Math.ceil((Math.max(...net.nodes.map(q => Math.max(Math.abs(q.x), Math.abs(q.z))), ...net.edges.flatMap(e => e.pts.map(p => Math.max(Math.abs(p.x), Math.abs(p.z))))) + 72) / G) * G, n = E * 2 / G + 1;
-  const city = { ...net, def, id, seed, E, n, G, height: new Float32Array(n * n), edge: new Float32Array(n * n), land: new Float32Array(n * n), drive: new Float32Array(n * n), ramps: [], buildings: [], trees: [], lamps: [], landmarks: [], crates: [] };
+  const city = { ...net, def, id, seed, E, n, G, height: new Float32Array(n * n), edge: new Float32Array(n * n), land: new Float32Array(n * n), drive: new Float32Array(n * n), path: new Uint8Array(n * n), shortcuts: [], ramps: [], buildings: [], trees: [], lamps: [], landmarks: [], crates: [] };
 
   // Heights along each road; roads over water rise into a bridge.
   const B = 28, bucket = new Map(), key = (x, z) => Math.floor(x / B) * 4096 + Math.floor(z / B);
@@ -177,12 +177,35 @@ function decorate(city) {
     sites = sites.filter(q => !overlaps(q.r, r, 4)); let far = 0; site = null;
     for (const q of sites) { const d = Math.min(...city.landmarks.map(l => Math.hypot(l.x - q.p.x, l.z - q.p.z))); if (d > far) { far = d; site = q; } }
   }
+  // Shortcuts: alleys straight through a block, where that beats driving round it.
+  const ways = [];
+  spots(13, 0, (e, s, side, p) => {
+    const nx = -p.tz * side, nz = p.tx * side; let d = WALK + 2;
+    for (; d < 125; d += 2) { const x = p.x + nx * d, z = p.z + nz * d; if (landAt(city, x, z) < 6 || Math.abs(baseHeight(x, z) - baseHeight(x - nx * 3, z - nz * 3)) > 1.5) return; if (roadEdge(city, x, z) < 0) break; }
+    if (d >= 32 && d < 125) ways.push({ e, s, side, p, nx, nz, d, k: R() });
+  });
+  ways.sort((a, b) => a.k - b.k).splice(110);
+  for (const w of ways) { const o = nearest(city, w.p.x + w.nx * w.d, w.p.z + w.nz * w.d); w.save = o.e === w.e ? -1 : route(city, w.p.x, w.p.z, Math.atan2(w.nx, w.nz), stopOn(o.e, o.s, 1)).length - w.d; }
+  for (const { p, nx, nz, d, save } of ways.sort((a, b) => b.save - a.save)) {
+    const mx = p.x + nx * d / 2, mz = p.z + nz * d / 2, r = rect(mx, mz, d / 2, 4.8, nx, nz);
+    if (save < 45 || city.shortcuts.length >= 16 || city.shortcuts.some(q => Math.hypot(q.x - mx, q.z - mz) < 38) || !free(r)) continue;
+    taken.push(r); city.shortcuts.push({ x: mx, z: mz, dx: nx, dz: nz, len: d, a: { x: p.x, z: p.z }, b: { x: p.x + nx * d, z: p.z + nz * d } });
+    if (d > 44) city.ramps.push({ x: mx, z: mz, dx: nx, dz: nz, len: 14, w: 7, h: 2, hump: true });
+    for (let j = 0; j < city.n; j++) for (let i = 0; i < city.n; i++) { const [u, v] = local(r, i * G - E, j * G - E); if (Math.abs(u) < d / 2 && Math.abs(v) < 8.2) city.path[j * city.n + i] = 1; }
+  }
+  // Humps down the middle of bigger roads: safe from both directions, airborne at speed.
+  for (const e of [...edges].sort(() => R() - 0.5)) {
+    const room = e.len - e.cutA - e.cutB - 40; if (city.ramps.filter(q => q.road).length >= 12 || room < 0 || e.w < 9) continue;
+    const s = e.cutA + 20 + R() * room, p = pose(e, s), q = pose(e, s + 12), o = pose(e, s - 12);
+    if (q.tx * o.tx + q.tz * o.tz < 0.96 || landAt(city, p.x, p.z) < 4 || city.landmarks.some(l => Math.hypot(l.stop.x - p.x, l.stop.z - p.z) < 24) || city.ramps.some(t => Math.hypot(t.x - p.x, t.z - p.z) < 40)) continue;
+    city.ramps.push({ x: p.x, z: p.z, dx: p.tx, dz: p.tz, len: 15, w: 3.6, h: 1.9, hump: true, road: true });
+  }
   // Ramps sit beside a road, with room to run up and to land.
   const jumps = []; spots(9, WALK + 5.5, (e, s, side, p) => jumps.push({ p, k: R() })); jumps.sort((a, b) => a.k - b.k);
   for (const { p } of jumps) {
-    if (city.ramps.length >= 9) break;
+    if (city.ramps.filter(q => !q.hump).length >= 16) break;
     const f = R() < 0.5 ? 1 : -1, dx = p.tx * f, dz = p.tz * f, body = rect(p.x, p.z, 7, 4, dx, dz), run = rect(p.x + dx * 3, p.z + dz * 3, 34, 4.5, dx, dz);
-    if (city.ramps.some(r => Math.hypot(r.x - p.x, r.z - p.z) < 105) || !clear(body, WALK + 0.2, 6) || !clear(run, -99, 6) || !free(run)) continue;
+    if (city.ramps.some(r => Math.hypot(r.x - p.x, r.z - p.z) < 62) || !clear(body, WALK + 0.2, 6) || !clear(run, -99, 6) || !free(run)) continue;
     taken.push(run); city.ramps.push({ x: p.x, z: p.z, dx, dz, len: 13, w: 7, h: 2.9 });
   }
   // Buildings line the roads, turned to face them.
@@ -196,7 +219,7 @@ function decorate(city) {
     taken.push(r); const b = { ...r, y0: Math.min(...hs) - 1, top, style, tint: R(), front: -side }; city.buildings.push(b); solid(p.x, p.z, Math.hypot(w, d) / 2 + 3, b);
     s += w + (R() < 0.2 ? 8 : 1.4 + R() * 2);
   }
-  for (const e of edges) { let k = 0; for (let s = e.cutA + 5; s < e.len - e.cutB - 3; s += e.kind === 'dirt' ? 46 : 32) { const p = beside(e, s, (k++ % 2 ? 1 : -1) * (e.w + WALK - 0.8)); if (roadEdge(city, p.x, p.z) > 2.4) post(city.lamps, p.x, p.z, 0.3); } }
+  for (const e of edges) { let k = 0; for (let s = e.cutA + 5; s < e.len - e.cutB - 3; s += e.kind === 'dirt' ? 46 : 32) { const p = beside(e, s, (k++ % 2 ? 1 : -1) * (e.w + WALK - 0.8)); if (roadEdge(city, p.x, p.z) > 2.4 && free(rect(p.x, p.z, 0.4, 0.4, 1, 0))) post(city.lamps, p.x, p.z, 0.3); } }
   for (let k = 0; k < 2600 && city.trees.length < 420; k++) {
     const x = (R() * 2 - 1) * E, z = (R() * 2 - 1) * E;
     if (roadEdge(city, x, z) < WALK + 1.3 || landAt(city, x, z) < 4 || (def.district(x, z) !== 'P' && R() < 0.35) || !free(rect(x, z, 1.4, 1.4, 1, 0))) continue;
@@ -236,11 +259,12 @@ export const gripAt = (city, x, z) => (roadEdge(city, x, z) < 1 ? KINDS[nearest(
 
 /** A kerbside stop: (x, z) on the road, (wx, wz) on the pavement. */
 export function stopOn(e, s, side) { const a = beside(e, s, side * (e.w - 3.4)), b = beside(e, s, side * (e.w + 2)); return { e, s, side, x: a.x, z: a.z, wx: b.x, wz: b.z }; }
+/** Somewhere to be picked up: on land, off closed roads, and with room to stop clear of ramps. */
 export function randomStop(city, R = Math.random) {
   for (;;) {
     const e = city.edges[Math.floor(R() * city.edges.length)], room = e.len - e.cutA - e.cutB - 16;
     if (e.closed || room < 4) continue;
-    const q = stopOn(e, e.cutA + 8 + R() * room, R() < 0.5 ? 1 : -1); if (landAt(city, q.wx, q.wz) > 1) return q;
+    const q = stopOn(e, e.cutA + 8 + R() * room, R() < 0.5 ? 1 : -1); if (landAt(city, q.wx, q.wz) > 1 && !city.ramps.some(r => Math.hypot(r.x - q.x, r.z - q.z) < r.len / 2 + 11)) return q;
   }
 }
 

@@ -63,7 +63,7 @@ function canvasTexture(w, h, draw) {
 function ground(city, theme) {
   const b = new Builder(), { n, G, E, land, edge, height, def } = city, base = {}, R = rng(2);
   for (const k in theme.ground) base[k] = new T.Color(theme.ground[k]);
-  const c = new T.Color(), at = o => { const x = o % n * G - E, z = Math.floor(o / n) * G - E; return { x, z, v: land[o], y: (height[o] + baseHeight(x, z)) / 2 - (edge[o] < WALK + 0.6 ? 0.95 : 0) }; };
+  const c = new T.Color(), at = o => { const x = o % n * G - E, z = Math.floor(o / n) * G - E; return { x, z, v: land[o], y: (height[o] + baseHeight(x, z)) / 2 - (edge[o] < WALK + 0.6 || city.path[o] ? 0.95 : 0) }; };
   for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
     const o = j * n + i, q = [at(o), at(o + n), at(o + n + 1), at(o + 1)]; if (q.every(p => p.v <= 0)) continue;
     const poly = clip(q); if (poly.length < 3) continue;
@@ -99,6 +99,10 @@ function roads(city) {
     if (e.kind === 'street') for (let s = from; s + 3 < to; s += 6) strip(paint, e, s, s + 3, -0.17, 0.17, 0.09, '#ffd9a0');
     if (e.kind === 'avenue') for (let s = from; s + d < to; s += d) for (const o of [-0.35, 0.35]) strip(paint, e, s, s + d, o - 0.12, o + 0.12, 0.09, '#ffd9a0');
     if (e.kind !== 'dirt') for (const [cut, v] of [[e.cutA, e.a], [e.len - e.cutB, e.b]]) if (city.nodes[v].ends.length > 2) { const s = v === e.a ? cut - 0.6 : cut - 2; for (let o = -w + 1; o < w - 0.6; o += 2) strip(paint, e, s, s + 2.6, o, o + 1, 0.09, '#e9d5d8'); }
+  }
+  for (const c of city.shortcuts) for (let u = -c.len / 2; u < c.len / 2 - 0.1; u += 3) {
+    const e = Math.min(c.len / 2, u + 3), q = (k, v) => { const x = c.x + c.dx * k - c.dz * v, z = c.z + c.dz * k + c.dx * v; return V(x, baseHeight(x, z) + 0.01, z); };
+    for (const [a, b] of [[-4, 0], [0, 4]]) walk.quad(q(u, a), q(u, b), q(e, b), q(e, a), '#b98a62');
   }
   for (const n of city.nodes) if (n.ends.length) {   // round off each junction
     const color = SURFACE[n.ends.reduce((a, q) => (q.e.w > a.e.w ? q : a)).e.kind];
@@ -268,30 +272,35 @@ function props(city, theme, extra, glow) {
       B.p[i] += L.x; B.p[i + 1] += L.y; B.p[i + 2] += L.z;
     }
   }
+  for (const c of city.shortcuts) for (const k of [-1, 1]) for (const v of [-4.3, 4.3]) { // glowing gateposts at each end
+    const u = k * (c.len / 2 - WALK - 1), x = c.x + c.dx * u - c.dz * v, z = c.z + c.dz * u + c.dx * v, y = baseHeight(x, z);
+    extra.cyl(x, y + 1.3, z, 0.25, 2.8, '#4a4263', 0.2, 6); glow.ball(x, y + 3, z, 0.55, '#3fe0c5', 1, 0);
+  }
   for (const r of city.ramps) {
     const at = (u, v, up) => {
       const x = r.x + r.dx * u + r.dz * v, z = r.z + r.dz * u - r.dx * v;
       return V(x, baseHeight(x, z) + up, z);
     };
-    const l = r.len / 2, w = r.w / 2, n = 4;
+    const l = r.len / 2, w = r.w / 2, n = 6, up = u => r.h * (r.hump ? 1 - Math.abs(u) / l : u / r.len + 0.5) + 0.06, paint = r.road ? '#ffd166' : '#ff8a5c';
     for (let i = 0; i < n; i++) {
-      const a = -l + r.len * i / n, b = -l + r.len * (i + 1) / n, ha = r.h * i / n + 0.04, hb = r.h * (i + 1) / n + 0.04;
-      extra.quad(at(a, -w, ha), at(b, -w, hb), at(b, w, hb), at(a, w, ha), i % 2 ? '#ff8a5c' : '#fff0e0');
+      const a = -l + r.len * i / n, b = -l + r.len * (i + 1) / n, ha = up(a), hb = up(b);
+      extra.quad(at(a, -w, ha), at(b, -w, hb), at(b, w, hb), at(a, w, ha), i % 2 ? paint : '#fff0e0');
       extra.quad(at(a, -w, -1), at(b, -w, -1), at(b, -w, hb), at(a, -w, ha), '#8a4650');
       extra.quad(at(b, w, -1), at(a, w, -1), at(a, w, ha), at(b, w, hb), '#8a4650');
     }
+    if (r.hump) continue;
     extra.quad(at(l, -w, -1), at(l, w, -1), at(l, w, r.h), at(l, -w, r.h), '#6e3f5c');
   }
 }
 
-function sign(text) {
+export function sign(text, color = '#ffe0a3', wide = 26) {
   const t = canvasTexture(512, 96, (g, w, h) => {
     g.font = '44px Bungee, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     const m = Math.min(w - 8, g.measureText(text).width + 44);
     g.fillStyle = '#2f2550'; g.beginPath(); g.roundRect((w - m) / 2, 8, m, h - 16, 22); g.fill();
-    g.fillStyle = '#ffe0a3'; g.fillText(text, w / 2, h / 2 + 3, w - 40);
+    g.fillStyle = color; g.fillText(text, w / 2, h / 2 + 3, w - 40);
   });
-  const s = new T.Sprite(new T.SpriteMaterial({ map: t, fog: false, depthWrite: false })); s.scale.set(26, 4.9, 1);
+  const s = new T.Sprite(new T.SpriteMaterial({ map: t, fog: false, depthWrite: false })); s.scale.set(wide, wide * 0.1885, 1);
   return s;
 }
 

@@ -8,8 +8,8 @@ import { figureGeometry } from './figure.js';
 const COLORS = ['#7fb7d6', '#f2d3b1', '#9ad1a8', '#d98ab0', '#b9a3e3', '#f0a070', '#e8e4f0', '#6f86c9'];
 const M = new T.Matrix4(), Q = new T.Quaternion(), P = new T.Vector3(), ONE = new T.Vector3(1, 1, 1), SIZE = new T.Vector3(), E = new T.Euler();
 
-export function createTraffic(scene, city, walkers = 70) {
-  const count = Math.round(Math.min(60, city.edges.reduce((s, e) => s + e.len, 0) / 125));
+export function createTraffic(scene, city, walkers = 110) {
+  const count = Math.round(Math.min(130, city.edges.reduce((s, e) => s + e.len, 0) / 48));
   const R = rng(77), geos = trafficGeometries(), cars = [], people = [];
   const meshes = geos.map(g => { const m = new T.InstancedMesh(g, vertexLambert(), count); m.count = 0; m.frustumCulled = false; scene.add(m); return m; });
   // A dozen different walkers each launch, a few of each.
@@ -31,7 +31,7 @@ export function createTraffic(scene, city, walkers = 70) {
   }
   function settle(c) {                        // drop a car somewhere sensible
     do c.e = city.edges[Math.floor(R() * city.edges.length)]; while (c.e.closed);
-    c.dir = R() < 0.5 ? 1 : -1; const a = enter(c.e, c.dir), b = leave(c.e, c.dir); c.s = a + R() * (b - a); c.turn = 0; c.ox = c.oz = c.or = c.bump = c.lift = c.vl = 0; plan(c); track(c); c.y = baseHeight(c.x, c.z);
+    c.dir = R() < 0.5 ? 1 : -1; const a = enter(c.e, c.dir), b = leave(c.e, c.dir); c.s = a + R() * (b - a); c.turn = 0; c.ox = c.oz = c.or = c.bump = c.lift = c.vl = c.near = 0; c.over = false; c.speed = 6; plan(c); track(c); c.y = baseHeight(c.x, c.z);
   }
   function track(c) {
     if (c.turn > 0) {
@@ -41,7 +41,7 @@ export function createTraffic(scene, city, walkers = 70) {
     } else { const p = lane(c.e, c.dir, c.s); c.x = p.x; c.z = p.z; c.heading = Math.atan2(p.tx, p.tz); }
   }
   for (let k = 0; k < count; k++) {
-    const type = k % 3, c = { type, slot: meshes[type].count++, speed: 0, cruise: 9 + R() * 4, hx: 0, hz: 0, spin: 0, wait: 0, passed: 0, heading: 0 };
+    const type = [0, 1, 0, 4, 2, 0, 3, 0, 1, 4][k % 10], half = type === 3 ? 3.1 : 1.2, c = { type, half, tall: [1.7, 2.5, 2, 3, 2][type], slot: meshes[type].count++, speed: 0, cruise: 9 + R() * 4, hx: 0, hz: 0, spin: 0, wait: 0, passed: 0, heading: 0, tick: k % 8, room: 99 };
     meshes[type].setColorAt(c.slot, new T.Color(COLORS[Math.floor(R() * COLORS.length)])); settle(c); cars.push(c);
   }
 
@@ -56,17 +56,20 @@ export function createTraffic(scene, city, walkers = 70) {
       if (Math.hypot(c.ox, c.oz) < 0.05) c.ox = c.oz = c.or = 0;
     }
     let want = c.bump > 0 ? 0 : c.turn > 0 && c.bend ? 6 : c.cruise;
+    const top = want, look = (c.tick = (c.tick + 1) % 8) === 0;   // scan the road ahead every eighth step
     const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
     const ahead = (o, same) => {
       const dx = o.x - c.x, dz = o.z - c.z, f = dx * fx + dz * fz;
-      if (f < 0.5 || f > 13 || Math.abs(dx * fz - dz * fx) > 2.2) return;
+      if (f < 0.5 || f > 18 || Math.abs(dx * fz - dz * fx) > 2.2) return;
       if (same && Math.cos(o.heading - c.heading) < 0.3) return;
-      want = Math.min(want, Math.max(0, (f - 6) * 1.6));
+      want = Math.min(want, Math.max(0, (f - 3.6 - c.half - (o.half || 1.2)) * 1.6));
     };
-    if (c.bump <= 0) {
-      for (const o of cars) if (o !== c && Math.abs(o.x - c.x) < 14 && Math.abs(o.z - c.z) < 14 && c.wait < 4) ahead(o, true);
+    if (c.bump <= 0 && !look) want = Math.min(want, c.room);
+    if (c.bump <= 0 && look) {
+      for (const o of cars) if (o !== c && Math.abs(o.x - c.x) < 18 && Math.abs(o.z - c.z) < 18 && c.wait < 4) ahead(o, true);
       ahead(cab, false);
-      c.wait = want < 0.5 ? c.wait + dt : want > 4 ? 0 : c.wait;
+      c.room = want < top ? want : 99;
+      c.wait = want < 0.5 ? c.wait + dt * 8 : want > 4 ? 0 : c.wait;
     }
     c.speed += Math.max(-24 * dt, Math.min(7 * dt, want - c.speed));
     if (c.turn > 0) {
@@ -76,10 +79,11 @@ export function createTraffic(scene, city, walkers = 70) {
     track(c); c.x += c.ox; c.z += c.oz; c.y = heightAt(c.x, c.z) + c.lift;
   }
 
-  for (let k = 0; k < walkers; k++) {
+  const amble = () => {
     const e = city.edges[Math.floor(R() * city.edges.length)], a = e.cutA + 2, b = Math.max(a + 2, e.len - e.cutB - 2);
-    people.push({ e, a, b, side: (R() < 0.5 ? -1 : 1) * (e.w + 2.1), s: a + R() * (b - a), v: (R() < 0.5 ? -1 : 1) * (1 + R()), hop: 0, face: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 });
-  }
+    return { e, a, b, side: (R() < 0.5 ? -1 : 1) * (e.w + 2.1), s: a + R() * (b - a), v: (R() < 0.5 ? -1 : 1) * (1 + R()), hop: 0, face: 0, ox: 0, oz: 0, dx: 0, dz: 0, x: 0, z: 0 };
+  };
+  for (let k = 0; k < walkers; k++) people.push(amble());
   function stepPerson(p, dt, cab, on) {
     p.s += p.v * dt; if (p.s < p.a || p.s > p.b) { p.v = -p.v; p.s = Math.max(p.a, Math.min(p.b, p.s)); }
     const o = pose(p.e, p.s), d0 = Math.sign(p.v); p.face = Math.atan2(o.tx * d0, o.tz * d0);
@@ -107,11 +111,28 @@ export function createTraffic(scene, city, walkers = 70) {
     for (const m of [...meshes, ...crowd]) m.instanceMatrix.needsUpdate = true;
   };
 
+  // Life gathers round the cab: whatever is left far behind rejoins nearby, out of sight.
+  const NEAR = 200, CROWD = 72, gap = (o, cab) => Math.hypot(o.x - cab.x, o.z - cab.z);
+  const unseen = (o, cab) => { const d = gap(o, cab), ahead = (o.x - cab.x) * Math.sin(cab.heading) + (o.z - cab.z) * Math.cos(cab.heading) > 0; return d < NEAR && d > (ahead ? 130 : 55); };
+  const clear = c => !cars.some(o => o !== c && Math.hypot(o.x - c.x, o.z - c.z) < 15);
+  function gather(c, cab, ok = unseen) {
+    if (gap(c, cab) < NEAR + 25 || cars.reduce((n, o) => n + (gap(o, cab) < NEAR), 0) >= CROWD) return;
+    for (let k = 0; k < 60; k++) { settle(c); if (ok(c, cab) && clear(c)) return; }
+  }
+  function stroll(p, cab, ok = unseen) {
+    if (gap(p, cab) < NEAR) return;
+    for (let k = 0; k < 30; k++) { Object.assign(p, amble()); const o = pose(p.e, p.s); p.x = o.x; p.z = o.z; if (ok(p, cab)) return; }
+  }
+  let since = 0, turn = 0;
   return {
     cars, people, draw,
-    /** After roadworks move: nobody should be parked behind a barrier. */
-    reroute() { for (const c of cars) c.e.closed ? settle(c) : c.turn > 0 || plan(c); },
+    /** A new shift: clear cars out from behind barriers and fill the streets by the start. */
+    reroute(cab) {
+      for (const c of cars) c.e.closed ? settle(c) : c.turn > 0 || plan(c);
+      const close = o => gap(o, cab) < NEAR && gap(o, cab) > 22; for (const c of cars) gather(c, cab, close); for (const p of people) stroll(p, cab, close);
+    },
     step(dt, cab, on) {
+      if (cab.glow !== undefined && (since += dt) > 0.1) { since = 0; turn++; gather(cars[turn % cars.length], cab); stroll(people[turn % people.length], cab); }
       for (const c of cars) stepCar(c, dt, cab);
       for (const p of people) stepPerson(p, dt, cab, on);
     },
@@ -121,9 +142,12 @@ export function createTraffic(scene, city, walkers = 70) {
       for (const c of cars) {
         const dx = c.x - cab.x, dz = c.z - cab.z, d = Math.hypot(dx, dz);
         if (c.near && time - c.near > 0.3) { c.near = 0; on('near', c); }
-        if (d > 9 || Math.abs(cab.y - c.y) > 2.2) continue;
+        if (d > 11) continue;
+        if (cab.y - c.y > c.tall) { if (d < 2.6 && !c.over) { c.over = true; on('over', c); } continue; }
+        if (c.y - cab.y > 2.6) continue;
+        if (cab.grounded) c.over = false;
         let hit = null;
-        for (const a of [1.2, -1.2]) for (const b of [1.2, -1.2]) {
+        for (const a of [1.2, -1.2]) for (const b of c.half > 2 ? [3.1, 1, -1, -3.1] : [1.2, -1.2]) {
           const nx = c.x + Math.sin(c.heading + c.or) * b - cab.x - Math.sin(cab.heading) * a, nz = c.z + Math.cos(c.heading + c.or) * b - cab.z - Math.cos(cab.heading) * a, q = Math.hypot(nx, nz) || 0.01;
           if (q < 2.25 && (!hit || q < hit.q)) hit = { q, nx: nx / q, nz: nz / q };
         }
