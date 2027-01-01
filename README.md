@@ -76,3 +76,26 @@ The playback loop is a coroutine that shows a chunk, waits
 `Pacing.chunkDelayMs()` (base interval from WPM plus smart-pacing bonuses),
 and advances. Changing chunk size re-chunks the document while keeping your
 place; changing speed or mode applies immediately.
+
+## Also in this repo: Magpie, a rooftop stealth game
+
+`heist/` is a separate app, *Magpie: The Moonstone Job*: a cel-shaded 3D stealth
+platformer in the spirit of the PS2 classics. Sneak, double jump, glide, walk
+wires, swing on hooks, lift guards' pockets, then rob the museum and run for it.
+
+```bash
+./gradlew :heist:installDebug      # build and install on a connected phone
+cd heist/tests && node --test      # game rules and level checks, no device needed
+```
+
+CI uploads it as the `magpie-debug-apk` artifact. The game is plain JavaScript and
+[three.js](https://threejs.org) in `heist/src/main/assets/www`, with no bundler, and
+`MainActivity.kt` is a full-screen offline WebView around it. To play on a computer,
+serve that folder with any static web server.
+
+| File | What's in it |
+| --- | --- |
+| `level.js` | The whole city as data: buildings, wires, guards, loot |
+| `player.js`, `guards.js`, `physics.js` | Rules and AI, independent of rendering |
+| `game.js` | Missions, camera, HUD, shop, saves |
+| `city.js`, `models.js`, `toon.js`, `audio.js` | Look and sound, all generated in code |

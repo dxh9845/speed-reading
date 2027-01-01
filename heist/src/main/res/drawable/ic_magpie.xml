@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- moon -->
+    <path android:fillColor="#FFEBC0" android:pathData="M54,54m-33,0a33,33 0,1 1,66 0a33,33 0,1 1,-66 0" />
+    <!-- crest, head and beak -->
+    <path android:fillColor="#1B2B38" android:pathData="M44,40C38,34 36,29 35,23C43,25 49,29 53,35Z" />
+    <path android:fillColor="#1B2B38" android:pathData="M30,56a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <path android:fillColor="#3B4B55" android:pathData="M70,48L92,58L70,64Z" />
+    <!-- mask and eye -->
+    <path android:fillColor="#1FA39A" android:pathData="M31,48C42,42 62,42 73,48L73.5,59C62,63 42,63 30.5,59Z" />
+    <path android:fillColor="#F8F1E2" android:pathData="M54,53m-7,0a7,8 0,1 1,14 0a7,8 0,1 1,-14 0" />
+    <path android:fillColor="#0C171C" android:pathData="M56.5,53m-3,0a3,4 0,1 1,6 0a3,4 0,1 1,-6 0" />
+    <!-- scarf -->
+    <path android:fillColor="#F0664A" android:pathData="M34,71C46,79 62,79 72,70L74,78C62,87 46,87 33,79Z" />
+</vector>

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Magpie: The Moonstone Job</title>
+<meta name="claude:search" content="A 3D cel-shaded stealth platformer game for phones. The player is a magpie thief who sneaks across city rooftops at dusk, walks wires, swings on hooks, glides with an umbrella, picks guards' pockets and steals the Moonstone from a museum. Touch, keyboard and gamepad controls. Similar in spirit to classic Sly Cooper style heist games.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="zone"></div>
+<div id="stick"><i id="knob"></i></div>
+
+<div id="hud" hidden>
+  <div class="top">
+    <div id="hp" aria-label="Health"></div>
+    <div class="tally"><span id="coins">0</span><small>coins</small><span id="plumes">0</span><small>of 15 feathers</small></div>
+  </div>
+  <p id="goal"></p>
+  <button id="pauseBtn" data-btn="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+  <div id="clock" hidden></div>
+  <div id="marks"></div>
+  <div id="pops"></div>
+  <div id="eye"><svg viewBox="0 0 64 32"><path d="M2 16Q32-10 62 16 32 42 2 16Z"/><circle cx="32" cy="16" r="8"/></svg></div>
+  <div class="pads">
+    <button class="pad act" id="actBtn" data-btn="action" hidden></button>
+    <button class="pad smoke" id="smokeBtn" data-btn="smoke" hidden><svg viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-1-7.9A5 5 0 0 1 15.5 8 4.5 4.5 0 0 1 17 18Z"/></svg><b id="smokeN"></b></button>
+    <button class="pad sneak" id="sneakBtn" data-btn="sneak">Sneak</button>
+    <button class="pad hit" data-btn="attack">Whack</button>
+    <button class="pad jump" data-btn="jump">Jump</button>
+  </div>
+</div>
+<div id="scope" hidden><div class="ring"></div><p id="scopeHint"></p></div>
+<div id="flash"></div>
+
+<button id="talk" hidden>
+  <svg class="face" viewBox="0 0 80 80"><path fill="#6b4a3a" d="M8 46 2 34l11 2-4-13 11 6 0-14 9 9 6-13 6 13 9-9 1 14 11-5-4 12 12-1-7 11z"/><ellipse cx="40" cy="50" rx="27" ry="24" fill="#e7bd8c"/><circle cx="29" cy="46" r="9" fill="#fff" stroke="#14262b" stroke-width="3"/><circle cx="51" cy="46" r="9" fill="#fff" stroke="#14262b" stroke-width="3"/><circle cx="30" cy="47" r="3.5"/><circle cx="50" cy="47" r="3.5"/><path d="M38 46h4" stroke="#14262b" stroke-width="3"/><ellipse cx="40" cy="58" rx="5" ry="4"/><path d="M33 66q7 5 14 0" fill="none" stroke="#14262b" stroke-width="3" stroke-linecap="round"/></svg>
+  <span><b>Bramble</b><span id="line"></span></span>
+  <svg class="nextTip" viewBox="0 0 24 24"><path d="M6 9l6 7 6-7z"/></svg>
+</button>
+
+<main id="title" class="screen">
+  <h1>Magpie<span>The Moonstone Job</span></h1>
+  <div class="menu"><button id="play" class="go">Start the job</button><button id="again" hidden>New game</button><button id="how">How to play</button></div>
+  <p id="load">Loading the city</p>
+</main>
+
+<section id="panel" class="screen" hidden><div class="card"><h2 id="pTitle"></h2><div id="pBody"></div><div class="menu" id="pMenu"></div></div></section>
+<script type="module" src="js/game.js"></script>
+</body>
+</html>

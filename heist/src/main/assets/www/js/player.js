@@ -1,0 +1,225 @@
+// The thief's movement: run, sneak, double jump, glide, wires, spires, hooks and pipes.
+import { GRAVITY, moveBody, raycast } from './physics.js';
+
+const RUN = 7.5, SNEAK = 2.8, JUMP = 9.6, JUMP2 = 8.8, HANG = 2.5;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export class Player {
+  constructor(level, emit = () => {}) {
+    this.level = level; this.emit = emit;
+    Object.assign(this, { r: 0.35, h: 1.5, maxHp: 4, hp: 4, soft: false });
+    this.place(level.spawn);
+  }
+  place(p) {
+    Object.assign(this, {
+      x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: Math.PI, state: 'move', grounded: true, jumps: 0,
+      coyote: 0, buffer: 0, held: 0, cool: 0, attackT: 0, hurtT: 0, glide: false, assist: null, on: null, sneak: false, noise: 0, wall: null, stride: 0,
+    });
+  }
+
+  // in: {mx, mz} world-space stick (length 0..1), jump held, jumpP / attackP pressed this step, sneak
+  update(dt, i) {
+    this.cool = Math.max(0, this.cool - dt);
+    this.attackT = Math.max(0, this.attackT - dt);
+    this.hurtT = Math.max(0, this.hurtT - dt);
+    this.noise = 0;
+    this.sneak = i.sneak;
+    this.held = i.jump ? this.held + dt : 0;
+    this.buffer = i.jumpP ? 0.13 : Math.max(0, this.buffer - dt);
+    if (i.attackP && this.attackT <= 0 && this.state !== 'pipe' && this.state !== 'swing') {
+      this.attackT = 0.38; this.noise = 3.5; this.emit('swipe');
+    }
+    this[this.state](dt, i);
+    if (this.soft) this.noise *= 0.45;
+  }
+
+  face(x, z, dt, rate = 14) {
+    if (Math.hypot(x, z) < 0.05) return;
+    const d = Math.atan2(x, z) - this.yaw;
+    this.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * Math.min(1, rate * dt);
+  }
+
+  move(dt, i) {
+    const mag = Math.hypot(i.mx, i.mz);
+    if (this.assist) return this.fly(dt, i);
+    const top = this.glide ? 8.6 : i.sneak && this.grounded ? SNEAK : RUN;
+    const acc = (this.grounded ? 55 : 24) * dt;
+    const dx = i.mx * top - this.vx, dz = i.mz * top - this.vz, dd = Math.hypot(dx, dz);
+    const k = dd > acc ? acc / dd : 1;
+    this.vx += dx * k; this.vz += dz * k;
+    this.face(i.mx, i.mz, dt);
+
+    if (this.grounded) { this.coyote = 0.12; this.jumps = 0; } else this.coyote = Math.max(0, this.coyote - dt);
+    if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 2)) {
+      const first = this.coyote > 0;
+      this.buffer = this.coyote = 0;
+      this.jumps = first ? 1 : 2;
+      if (this.aim(i, first ? 9.5 : 11)) return;
+      this.vy = first ? JUMP : JUMP2;
+      this.held = 0; this.grounded = false; this.cool = Math.max(this.cool, 0.12);
+      this.emit(first ? 'jump' : 'jump2');
+    }
+
+    const glide = !this.grounded && i.jump && this.vy < -0.5 && this.held > 0.12;
+    if (glide && !this.glide) this.emit('glide');
+    this.glide = glide;
+    this.vy = Math.max(this.vy - GRAVITY * dt, -24);
+    if (glide) this.vy = Math.max(this.vy, Math.min(this.vy + 60 * dt, -2.3));
+
+    const wasAir = !this.grounded, fall = this.vy;
+    moveBody(this, dt, this.level.boxes);
+    if (this.grounded && wasAir && fall < -4) { this.noise = i.sneak ? 2 : 6; this.emit('land'); }
+    if (this.grounded && mag > 0.1) {
+      const sp = Math.hypot(this.vx, this.vz);
+      if (!i.sneak && sp > 4) this.noise = Math.max(this.noise, 4.5);
+      this.stride += sp * dt;
+      if (this.stride > (i.sneak ? 1.1 : 2.1)) { this.stride = 0; this.emit(i.sneak ? 'tiptoe' : 'step'); }
+    }
+    // Scramble over a ledge that was only just missed.
+    if (!this.grounded && this.wall && mag > 0.3 && this.vy < 4) {
+      const up = this.wall.top - this.y;
+      if (up > 0 && up < 1.25 && -(i.mx * this.wall.nx + i.mz * this.wall.nz) > 0.3) this.vy = Math.sqrt(2 * GRAVITY * (up + 0.25));
+    }
+    this.grab(i, mag);
+  }
+
+  // Look for a spire or hook in the stick's direction and jump exactly onto it.
+  aim(i, reach = 12.5) {
+    const mag = Math.hypot(i.mx, i.mz);
+    if (mag < 0.3) return false;
+    let best = null, bs = 1e9;
+    const consider = (kind, o, ty) => {
+      if (o === this.on) return;
+      const dx = o.x - this.x, dz = o.z - this.z, d = Math.hypot(dx, dz), dy = ty - this.y;
+      if (d < 2 || d > reach || dy > 3.4 || dy < -14) return;
+      const dot = (dx * i.mx + dz * i.mz) / (d * mag);
+      if (dot < 0.87) return;
+      const len = Math.hypot(d, dy), s = d * (2.2 - dot);
+      if (s < bs && raycast(this.x, this.y + 1, this.z, dx / len, dy / len, dz / len, len - 1, this.level.boxes) >= len - 1.01) { bs = s; best = { kind, o, dx, dz, dy, d, ty }; }
+    };
+    for (const s of this.level.spires) consider('spire', s, s.y);
+    for (const h of this.level.hooks) consider('swing', h, h.y - HANG);
+    if (!best) return false;
+    const apex = Math.max(0, best.dy) + 0.5 + best.d * 0.25;
+    this.vy = Math.sqrt(2 * GRAVITY * apex);
+    const T = this.vy / GRAVITY + Math.sqrt((2 * (apex - best.dy)) / GRAVITY);
+    this.vx = best.dx / T; this.vz = best.dz / T;
+    this.assist = { ...best, t: T };
+    this.state = 'move'; this.on = null; this.grounded = this.glide = false;
+    this.emit('leap');
+    return true;
+  }
+  fly(dt, i) {
+    const a = this.assist;
+    a.t -= dt;
+    this.vy -= GRAVITY * dt;
+    this.face(this.vx, this.vz, dt);
+    moveBody(this, dt, this.level.boxes);
+    if (a.t <= 0) { this.assist = null; this.attach(a.kind, a.o); }
+    else if (this.wall || this.grounded) this.assist = null;
+    else if (this.buffer > 0 && a.t > 0.25) { this.assist = null; this.jumps = 1; } // a second tap breaks off
+  }
+
+  grab(i, mag) {
+    const { level } = this;
+    if (mag > 0.3) for (const p of level.pipes) {
+      const px = p.x + p.nx * 0.45, pz = p.z + p.nz * 0.45;
+      if (this.cool <= 0 && Math.hypot(px - this.x, pz - this.z) < 0.75 && this.y > p.y0 - 0.3 && this.y < p.y1 - 0.3 && -(i.mx * p.nx + i.mz * p.nz) > 0.4) return this.attach('pipe', p);
+    }
+    if (this.grounded || this.cool > 0 || this.vy > 3) return;
+    for (const s of level.spires) { const dy = this.y - s.y; if (Math.hypot(s.x - this.x, s.z - this.z) < 0.95 && dy > -0.7 && dy < 0.8) return this.attach('spire', s); }
+    for (const h of level.hooks) if (Math.hypot(h.x - this.x, h.z - this.z) < 1.4 && Math.abs(this.y - (h.y - HANG)) < 1.2) return this.attach('swing', h);
+    for (const w of level.wires) {
+      const t = this.along(w);
+      if (t <= 0.01 || t >= 0.99) continue;
+      const q = wireAt(w, t), dy = this.y - q.y;
+      if (Math.hypot(q.x - this.x, q.z - this.z) < 0.75 && dy > -0.6 && dy < 0.5) return this.attach('wire', w);
+    }
+  }
+  along(w) { return ((this.x - w.ax) * (w.bx - w.ax) + (this.z - w.az) * (w.bz - w.az)) / (w.len * w.len); }
+
+  attach(state, o) {
+    const speed = Math.hypot(this.vx, this.vz);
+    this.state = state; this.on = o; this.glide = false; this.assist = null; this.jumps = 0;
+    if (state === 'wire') this.t = clamp(this.along(o), 0.02, 0.98);
+    if (state === 'spire') Object.assign(this, { x: o.x, y: o.y, z: o.z });
+    if (state === 'pipe') { this.x = o.x + o.nx * 0.45; this.z = o.z + o.nz * 0.45; this.yaw = Math.atan2(-o.nx, -o.nz); }
+    if (state === 'swing') {
+      // Swing across the street, in whichever direction we were travelling.
+      const ax = o.axis === 'x', s = Math.sign(ax ? this.vx : this.vz) || 1;
+      this.hx = ax ? s : 0; this.hz = ax ? 0 : s; this.ang = -0.5; this.spin = Math.max(3.4, speed / HANG);
+      this.yaw = Math.atan2(this.hx, this.hz);
+    }
+    this.vx = this.vy = this.vz = 0; this.grounded = false;
+    this.emit('grab', state);
+  }
+  // Jump away from whatever we're holding.
+  leave(i, vx, vy, vz) {
+    this.buffer = 0;
+    const from = this.on;
+    this.cool = 0.28; this.jumps = 1; this.held = 0;
+    if (this.aim(i)) return;
+    this.state = 'move'; this.on = null; this.vx = vx; this.vy = vy; this.vz = vz;
+    this.lastOn = from; this.emit('jump');
+  }
+
+  spire(dt, i) {
+    this.face(i.mx, i.mz, dt, 8);
+    if (this.buffer > 0) this.leave(i, i.mx * RUN, JUMP, i.mz * RUN);
+  }
+  wire(dt, i) {
+    const w = this.on, ux = (w.bx - w.ax) / w.len, uz = (w.bz - w.az) / w.len;
+    const v = (i.mx * ux + i.mz * uz) * (i.sneak ? 2.6 : 5.5);
+    this.walk = v;
+    this.t += (v * dt) / w.len;
+    this.face(ux * v, uz * v, dt, 10);
+    const q = wireAt(w, clamp(this.t, 0, 1));
+    Object.assign(this, q);
+    this.stride += Math.abs(v) * dt;
+    if (this.stride > 1) { this.stride = 0; this.emit('tiptoe'); }
+    if (this.t <= 0 || this.t >= 1) {
+      const s = this.t >= 1 ? 1 : -1;
+      this.x += ux * s * 0.5; this.z += uz * s * 0.5;
+      this.state = 'move'; this.on = null; this.cool = 0.3; this.vx = ux * s * 3; this.vz = uz * s * 3; this.vy = 0;
+    } else if (this.buffer > 0) this.leave(i, i.mx * RUN, JUMP, i.mz * RUN);
+  }
+  pipe(dt, i) {
+    const p = this.on, v = clamp(-(i.mx * p.nx + i.mz * p.nz) * 1.3, -1, 1) * 4.8;
+    this.walk = v;
+    this.y += v * dt;
+    this.stride += Math.abs(v) * dt;
+    if (this.stride > 1.2) { this.stride = 0; this.emit('tiptoe'); }
+    if (this.y >= p.y1) {
+      this.state = 'move'; this.on = null; this.cool = 0.3;
+      this.x -= p.nx * 1; this.z -= p.nz * 1; this.y = p.y1; this.grounded = true;
+    } else if (this.y <= p.y0) { this.y = p.y0; this.state = 'move'; this.on = null; this.cool = 0.3; }
+    else if (this.buffer > 0) this.leave(i, p.nx * 7, JUMP, p.nz * 7);
+  }
+  swing(dt, i) {
+    const h = this.on;
+    this.spin += -(GRAVITY / HANG) * Math.sin(this.ang) * dt + (i.mx * this.hx + i.mz * this.hz) * 1.5 * dt;
+    if (Math.abs(this.ang) < 0.1 && Math.abs(this.spin) < 2.6) this.spin = Math.sign(this.spin || 1) * 2.6;
+    this.spin = clamp(this.spin, -5, 5);
+    this.ang = clamp(this.ang + this.spin * dt, -1.35, 1.35);
+    this.x = h.x + this.hx * Math.sin(this.ang) * HANG; this.z = h.z + this.hz * Math.sin(this.ang) * HANG;
+    this.y = h.y - Math.cos(this.ang) * HANG;
+    if (this.buffer > 0) {
+      const mag = Math.hypot(i.mx, i.mz), ux = mag > 0.3 ? i.mx / mag : this.hx, uz = mag > 0.3 ? i.mz / mag : this.hz;
+      this.leave(i, ux * 9, 10.5, uz * 9);
+    }
+  }
+
+  hurt(fromX, fromZ) {
+    if (this.hurtT > 0 || this.hp <= 0) return false;
+    this.hp--; this.hurtT = 1.3;
+    const dx = this.x - fromX, dz = this.z - fromZ, d = Math.hypot(dx, dz) || 1;
+    this.state = 'move'; this.on = null; this.assist = null; this.cool = 0.4;
+    this.vx = (dx / d) * 8; this.vz = (dz / d) * 8; this.vy = 5; this.grounded = false;
+    this.emit('hurt');
+    return true;
+  }
+}
+
+export function wireAt(w, t) {
+  return { x: w.ax + (w.bx - w.ax) * t, y: w.ay + (w.by - w.ay) * t - w.sag * 4 * t * (1 - t), z: w.az + (w.bz - w.az) * t };
+}

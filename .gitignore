@@ -8,6 +8,7 @@
 .externalNativeBuild
 .cxx
 app/build/
+heist/build/
 *.apk
 *.aab
 *.keystore

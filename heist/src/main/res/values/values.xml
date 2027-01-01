@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Magpie</string>
+    <color name="dusk">#173B46</color>
+    <style name="Theme.Magpie" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dusk</item>
+        <item name="android:statusBarColor">@color/dusk</item>
+        <item name="android:navigationBarColor">@color/dusk</item>
+    </style>
+</resources>
