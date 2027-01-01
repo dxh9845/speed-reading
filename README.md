@@ -93,6 +93,11 @@ places cover you. Hounds, whistling scouts, armoured brutes and stone-throwing
 slingers hunt together, check hiding places and wake friends they find knocked out.
 Combat has combos, counters, dodge rolls and dive attacks.
 
+The job runs over six chapters: the city, the gallery, a clockwork vault, a timed
+rooftop dash, the roof of a moving train and a three-phase boss. Wall runs, wall
+kicks, air dashes and wire grinds build *flow*, which raises top speed. Each chapter
+has Ghost, Untouched and Swift medals, and there are three difficulty levels.
+
 There are three control schemes, switchable from the pause menu: **Buttons**, **Swipe**
 (tap to jump, drag to look, push gently to sneak) and **One thumb** (steer, and the
 magpie jumps, glides and leaps by itself, in portrait too).
@@ -106,5 +111,6 @@ serve that folder with any static web server.
 | --- | --- |
 | `level.js` | The whole city as data: buildings, wires, guards, loot |
 | `player.js`, `guards.js`, `physics.js` | Rules and AI, independent of rendering |
+| `stages.js`, `sets.js`, `baron.js` | The vault, train and boss deck, their scenery, and the boss |
 | `game.js` | Missions, camera, HUD, shop, saves |
 | `city.js`, `models.js`, `toon.js`, `audio.js` | Look and sound, all generated in code |

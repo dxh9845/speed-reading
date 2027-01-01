@@ -180,6 +180,51 @@ export function buildCity(level, scene) {
   }
   solid.add(S.low, 0x4f5a60, [-135, -3, -20], [16, 7, 16]).add(S.taper, 0xf6ead2, [-135, 14, -20], [3, 24, 3]).add(S.taper, 0xd0503f, [-135, 12, -20], [2.95, 5, 2.95]).add(S.cone, 0xd0503f, [-135, 31, -20], [3, 4, 3]); lights.add(S.tube, 0xfff0c0, [-135, 27.5, -20], [2, 3, 2]);
 
+  const { lampOff, awnings, bins, poolTex, add, m4, wobble } = buildProps(level, scene, { solid, lights, rnd, pick });
+
+  // Sea, chimney smoke and fireflies.
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(220, 480).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    uniforms: { t: { value: 0 } },
+    vertexShader: 'varying vec3 w;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',
+    fragmentShader: `uniform float t;varying vec3 w;void main(){float d=distance(w,cameraPosition);
+      float a=sin(w.x*.9+t+sin(w.z*.35)*2.)*sin(w.z*1.3-t*.7+sin(w.x*.3)*2.);vec3 c=mix(vec3(.06,.25,.32),vec3(.10,.35,.42),step(.35,a));
+      vec3 v=normalize(w-cameraPosition);float g=max(0.,dot(normalize(v*vec3(1.,-1.,1.)),normalize(vec3(-.9,.06,-.25))));
+      c=mix(c,vec3(.95,.52,.38),pow(g,6.)*(.25+.5*step(.1,a)));c=mix(c,vec3(.80,.47,.42),smoothstep(70.,210.,d)*.75);gl_FragColor=vec4(c,1.);}`,
+  }));
+  sea.position.set(-174, -1.1, 0); scene.add(sea);
+  const beam = new THREE.Mesh(new THREE.ConeGeometry(9, 90, 12, 1, true).translate(0, -45, 0).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe9b0, opacity: 0.13, side: THREE.DoubleSide, ...add }));
+  beam.position.set(-135, 27.5, -20); scene.add(beam);
+  const puff = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshToonMaterial({ color: 0x8a9a9c }), smoke.length * 9); puff.frustumCulled = false; scene.add(puff);
+  const flies = []; for (let k = 0; k < 40; k++) flies.push(40 + rnd() * 16, 0.6 + rnd() * 3.5, 16 + rnd() * 16);
+  const fly = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flies, 3)), new THREE.PointsMaterial({ map: poolTex, color: 0xd8ff9a, size: 0.5, ...add })); scene.add(fly);
+  const animate = (t, dt) => {
+    sea.material.uniforms.t.value = t; beam.rotation.y = t * 0.35;
+    smoke.forEach(([x, y, z], i) => { for (let k = 0; k < 9; k++) { const u = (t * 0.12 + k / 9) % 1, s = 0.5 + u * 2; puff.setMatrixAt(i * 9 + k, m4.makeScale(s, s, s).setPosition(x + u * u * 9 + Math.sin(k * 2 + t) * 0.3, y + u * 11, z + Math.cos(k * 3) * u)); } }); puff.instanceMatrix.needsUpdate = true;
+    fly.position.set(Math.sin(t * 0.5) * 0.7, Math.sin(t * 0.9) * 0.3, Math.cos(t * 0.4) * 0.7); fly.material.opacity = 0.6 + 0.4 * Math.sin(t * 3);
+    wobble(t, dt);
+  };
+
+  scene.add(solid.tiles(40, toon), lights.tiles(40, glow));
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+  scene.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x10222a, transparent: true, opacity: 0.5 })));
+
+  // Pieces that open during the heist.
+  const sky = new Builder().add(S.box, 0x2c4a50, [0, 7.78, -21.5], [5, 0.3, 5]);
+  for (const x of [-1.25, 1.25]) for (const z of [-22.75, -20.25]) sky.quad(x, 7.96, z, 0, 0, 2.1, 2.1, 0x8fe0d8);
+  const skylight = sky.mesh(false);
+  const bars = new Builder(); for (const k of [-2, -1, 0, 1, 2]) { bars.add(S.box, 0xff5a4a, [k, 8.3, -21.5], [0.06, 0.06, 5]); bars.add(S.box, 0xff5a4a, [0, 8.3, -21.5 + k], [5, 0.06, 0.06]); }
+  const grid = bars.mesh(false, glow);
+  const door = new Builder().add(S.box, 0x6b3b42, [-1, 2, -16.4], [1.96, 4, 0.5]).add(S.box, 0x6b3b42, [1, 2, -16.4], [1.96, 4, 0.5])
+    .add(S.ball, 0xf2b632, [-0.25, 2, -16.1], [0.12, 0.12, 0.12]).add(S.ball, 0xf2b632, [0.25, 2, -16.1], [0.12, 0.12, 0.12]).mesh();
+  scene.add(skylight, grid, door);
+  buildSky(scene, rnd);
+
+  const glints = buildGlints(level, scene);
+  return { skylight, grid, door, glints, lampOff, awnings, bins, animate };
+}
+
+// Pipes, spires, wires, hooks, lamps, awnings and hiding places, shared by every chapter.
+export function buildProps(level, scene, { solid, lights, rnd, pick }) {
   for (const p of level.pipes) {
     const x = p.x + p.nx * 0.14, z = p.z + p.nz * 0.14;
     solid.add(S.tube, 0xe0a04a, [x, (p.y0 + p.y1) / 2, z], [0.12, p.y1 - p.y0 + 0.5, 0.12]);
@@ -248,44 +293,13 @@ export function buildCity(level, scene) {
     const m = b.mesh(); m.position.set(h.x, h.y, h.z); m.userData.wob = 0; scene.add(m); return m;
   });
 
-  // Sea, chimney smoke and fireflies.
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(220, 480).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    uniforms: { t: { value: 0 } },
-    vertexShader: 'varying vec3 w;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',
-    fragmentShader: `uniform float t;varying vec3 w;void main(){float d=distance(w,cameraPosition);
-      float a=sin(w.x*.9+t+sin(w.z*.35)*2.)*sin(w.z*1.3-t*.7+sin(w.x*.3)*2.);vec3 c=mix(vec3(.06,.25,.32),vec3(.10,.35,.42),step(.35,a));
-      vec3 v=normalize(w-cameraPosition);float g=max(0.,dot(normalize(v*vec3(1.,-1.,1.)),normalize(vec3(-.9,.06,-.25))));
-      c=mix(c,vec3(.95,.52,.38),pow(g,6.)*(.25+.5*step(.1,a)));c=mix(c,vec3(.80,.47,.42),smoothstep(70.,210.,d)*.75);gl_FragColor=vec4(c,1.);}`,
-  }));
-  sea.position.set(-174, -1.1, 0); scene.add(sea);
-  const beam = new THREE.Mesh(new THREE.ConeGeometry(9, 90, 12, 1, true).translate(0, -45, 0).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe9b0, opacity: 0.13, side: THREE.DoubleSide, ...add }));
-  beam.position.set(-135, 27.5, -20); scene.add(beam);
-  const puff = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshToonMaterial({ color: 0x8a9a9c }), smoke.length * 9); puff.frustumCulled = false; scene.add(puff);
-  const flies = []; for (let k = 0; k < 40; k++) flies.push(40 + rnd() * 16, 0.6 + rnd() * 3.5, 16 + rnd() * 16);
-  const fly = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(flies, 3)), new THREE.PointsMaterial({ map: poolTex, color: 0xd8ff9a, size: 0.5, ...add })); scene.add(fly);
-  const animate = (t, dt) => {
-    sea.material.uniforms.t.value = t; beam.rotation.y = t * 0.35;
-    smoke.forEach(([x, y, z], i) => { for (let k = 0; k < 9; k++) { const u = (t * 0.12 + k / 9) % 1, s = 0.5 + u * 2; puff.setMatrixAt(i * 9 + k, m4.makeScale(s, s, s).setPosition(x + u * u * 9 + Math.sin(k * 2 + t) * 0.3, y + u * 11, z + Math.cos(k * 3) * u)); } }); puff.instanceMatrix.needsUpdate = true;
-    fly.position.set(Math.sin(t * 0.5) * 0.7, Math.sin(t * 0.9) * 0.3, Math.cos(t * 0.4) * 0.7); fly.material.opacity = 0.6 + 0.4 * Math.sin(t * 3);
+  const wobble = (t, dt) => {
     for (const m of awnings) { const u = m.userData; if (!u.o && !u.v) continue; u.v += (-320 * u.o - 11 * u.v) * dt; u.o += u.v * dt; if (Math.abs(u.o) + Math.abs(u.v) < 0.01) u.o = u.v = 0; m.position.y = u.y + u.o; m.scale.set(1 - u.o * 0.2, 1, 1 - u.o * 0.35); }
     for (const m of bins) { const u = m.userData; u.wob = Math.max(0, u.wob - dt); m.rotation.z = Math.sin(t * 34) * u.wob * 0.25; m.scale.y = 1 + Math.sin(t * 28) * u.wob * 0.15; }
   };
-
-  scene.add(solid.tiles(40, toon), lights.tiles(40, glow));
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-  scene.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x10222a, transparent: true, opacity: 0.5 })));
-
-  // Pieces that open during the heist.
-  const sky = new Builder().add(S.box, 0x2c4a50, [0, 7.78, -21.5], [5, 0.3, 5]);
-  for (const x of [-1.25, 1.25]) for (const z of [-22.75, -20.25]) sky.quad(x, 7.96, z, 0, 0, 2.1, 2.1, 0x8fe0d8);
-  const skylight = sky.mesh(false);
-  const bars = new Builder(); for (const k of [-2, -1, 0, 1, 2]) { bars.add(S.box, 0xff5a4a, [k, 8.3, -21.5], [0.06, 0.06, 5]); bars.add(S.box, 0xff5a4a, [0, 8.3, -21.5 + k], [5, 0.06, 0.06]); }
-  const grid = bars.mesh(false, glow);
-  const door = new Builder().add(S.box, 0x6b3b42, [-1, 2, -16.4], [1.96, 4, 0.5]).add(S.box, 0x6b3b42, [1, 2, -16.4], [1.96, 4, 0.5])
-    .add(S.ball, 0xf2b632, [-0.25, 2, -16.1], [0.12, 0.12, 0.12]).add(S.ball, 0xf2b632, [0.25, 2, -16.1], [0.12, 0.12, 0.12]).mesh();
-  scene.add(skylight, grid, door);
-  buildSky(scene, rnd);
-
+  return { lampOff, awnings, bins, poolTex, add, m4, wobble };
+}
+export function buildGlints(level, scene) {
   // Mint glints mark everything that can be climbed, as the player's "thief sense".
   const gp = [];
   for (const s of level.spires) gp.push(s.x, s.y + 0.15, s.z);
@@ -303,11 +317,11 @@ export function buildCity(level, scene) {
   });
   const glints = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(gp, 3)), gm);
   glints.frustumCulled = false; scene.add(glints);
-  return { skylight, grid, door, glints: gm.uniforms, lampOff, awnings, bins, animate };
+  return gm.uniforms;
 }
 
 export const MOON = new THREE.Vector3(-0.42, 0.36, -0.83).normalize();
-function buildSky(scene, rnd) {
+export function buildSky(scene, rnd, skyline = true) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(240, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { m: { value: MOON } },
     vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -325,6 +339,8 @@ function buildSky(scene, rnd) {
         gl_FragColor=vec4(c,1.);}`,
   }));
   sky.renderOrder = -2; sky.frustumCulled = false;
+  scene.add(sky); scene.userData.sky = sky;
+  if (!skyline) return;
   // Cut-paper skyline beyond the city.
   const far = new Builder();
   for (let ring = 0; ring < 2; ring++) for (let k = 0; k < 60; k++) {
@@ -335,5 +351,5 @@ function buildSky(scene, rnd) {
   }
   const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide });
   const sil = new THREE.Mesh(far.geometry(), mat); sil.renderOrder = -1;
-  scene.add(sky, sil); scene.userData.sky = sky;
+  scene.add(sil);
 }

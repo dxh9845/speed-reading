@@ -74,6 +74,7 @@ test('nothing collectable or mission-critical is buried in a wall', () => {
 test('guards complete their patrols', () => {
   const l = buildLevel(), gs = makeGuards(l, () => {}), far = { x: 0, y: 60, z: 0, noise: 0 };
   for (const g of gs) {
+    if (g.type === 'curator') continue; // has his own test
     for (const [x, z] of g.def.pts) assert.ok(g.nav.walkable(x, z), `waypoint ${x},${z} y${g.y} blocked`);
     const hit = new Set(); for (let t = 0; t < 130; t += DT) { g.update(DT, far, false); hit.add(g.wp); }
     assert.equal(hit.size, 4, `guard at ${g.def.pts[0]}`);
@@ -191,4 +192,70 @@ test('combos chain, rolls dodge damage, dives land on target', () => {
 test('hiding places and waypoints are reachable on foot', () => {
   const l = buildLevel(), gs = makeGuards(l, () => {}), nav = gs[0].nav, inn = gs.find((g) => g.def.inside).nav;
   for (const h of l.hides.filter((q) => !q.y)) assert.ok((h.kind === 'urn' ? inn : nav).path(h.kind === 'urn' ? 0 : 12, h.kind === 'urn' ? -20 : 12, h.x, h.z), `hide ${h.x},${h.z}`);
+});
+
+// ---- later chapters, new moves, security and the boss
+const js = '../src/main/assets/www/js/';
+const { buildVault, buildTrain, buildArena, gantries, press } = await import(js + 'stages.js');
+const { Eye, SKILL } = await import(js + 'guards.js');
+const { moveBoxes } = await import(js + 'physics.js');
+
+test('later chapters: patrols are walkable and checkpoints are safe ground', () => {
+  for (const make of [buildVault, buildTrain, buildArena]) {
+    const l = make();
+    for (const g of makeGuards(l, () => {})) for (const [x, z] of g.def.pts) assert.ok(g.nav.walkable(x, z), `${l.name} ${g.type} waypoint ${x},${z}`);
+    for (const c of l.checks) { const p = new Player(l); p.place(c); run(p, 1, {}); assert.ok(p.grounded && Math.abs(p.y - c.y) < 0.02, `${l.name} checkpoint ${c.z} at y=${p.y}`); }
+  }
+});
+test('wall runs hold height, and a wall kick springs away once per wall', () => {
+  const l = buildVault(), ev = [], p = new Player(l, (e) => ev.push(e)); place(p, -2, 7, -112.9);
+  run(p, 3, () => ({ mx: -0.25, mz: -1, jumpP: p.grounded && p.z < -118.4 }), (q) => q.state === 'wallrun'); assert.equal(p.state, 'wallrun');
+  const y = p.y; run(p, 0.6, { mx: -0.2, mz: -1 }); assert.ok(p.y > y - 0.3 && p.state === 'wallrun');
+  p.update(DT, { ...idle, mz: -1, jumpP: true }); assert.ok(p.vx > 3 && p.vy > 8 && ev.includes('kick'));
+});
+test('the long vault gap cannot be cleared by jumping alone', () => {
+  for (const second of [0.4, 0.55, 0.7, 0.8]) {
+    const p = new Player(buildVault()); place(p, 0, 7, -116); let off = -1;
+    run(p, 4, (t) => { const i = { mz: -1 }; if (off < 0 && p.z < -118.6) { off = t; i.jumpP = true; } else if (Math.abs(t - off - second) < DT / 2) i.jumpP = true; return i; }, (q) => q.y < 0);
+    assert.ok(p.y < 1, `cleared with second jump at ${second}`);
+  }
+});
+test('air dash works once per jump, and flow raises top speed until you are hurt', () => {
+  const ev = [], p = new Player(buildLevel(), (e) => ev.push(e)); place(p, 0, 8, 52); p.grounded = false; p.vy = 9; p.y = 12;
+  run(p, 0.1, { mz: -1, rollP: true }); run(p, 0.2, { mz: -1, rollP: true }); assert.equal(ev.filter((e) => e === 'dash').length, 1);
+  const q = p.pace; p.chain(1); assert.ok(p.pace > q); p.hurt(0, 0); assert.equal(p.flow, 0);
+});
+test('platforms carry you, and presses catch you underneath', () => {
+  const l = buildVault(), p = new Player(l), m = l.movers[0]; let T = 0; moveBoxes(l, T, p); place(p, 0, 0, -16.6); let worst = 0;
+  for (; T < 6; T += DT) { moveBoxes(l, T, p); p.update(DT, idle); worst = Math.max(worst, Math.abs(p.x - (m.box.x0 + m.box.x1) / 2)); }
+  assert.ok(p.grounded && worst < 0.3, `slid ${worst}`);
+  let hit = false; for (T = 0; T < 3; T += DT) { place(p, 0, 7, -98); hit ||= !!moveBoxes(l, T, p); } assert.ok(hit); assert.equal(press(0.1, 2.9, 0), 1);
+});
+test('signal bridges pass over a rolling player but not a standing one', () => {
+  const ys = new Set(); for (let T = 0; T < 20; T += 0.05) for (const g of gantries(T)) ys.add(g.y); assert.deepEqual([...ys].sort(), [1.3, 5]);
+  const p = new Player(buildTrain()); place(p, 0, 0, -3); p.startRoll({ mx: 0, mz: -1 }); run(p, 0.1, {}); assert.ok(p.h < 1.3);
+});
+test('the curator walks home if unseen, and notices a careless tail', () => {
+  const l = buildLevel(), ev = [], c = makeGuards(l, (e, g) => g.type === 'curator' && ev.push(e)).find((g) => g.type === 'curator'), p = { x: 0, y: 0, z: 0, noise: 0, sneak: false, vx: 0, vz: 0 };
+  c.update(DT, p, false); assert.ok(c.stashed && !c.awake); c.start();
+  for (let t = 0; t < 140 && !ev.length; t += DT) { p.x = c.x - Math.sin(c.yaw) * 12; p.y = 14; p.z = c.z - Math.cos(c.yaw) * 12; c.update(DT, p, false); } assert.deepEqual(ev, ['home']);
+  ev.length = 0; c.start(); c.pause = 0; for (let t = 0; t < 4 && !ev.length; t += DT) { p.y = 0; p.x = c.x + Math.sin(c.yaw) * 4; p.z = c.z + Math.cos(c.yaw) * 4; c.update(DT, p, false); } assert.deepEqual(ev, ['tailed']);
+});
+test('security lamps see through shadow, sweep away, and can be dazzled', () => {
+  const l = buildVault(), ev = [], gs = makeGuards(l, () => {}), e = new Eye({ ...l.eyes[0], sweep: 0 }, l, (x) => ev.push(x)), p = new Player(l); place(p, e.x + Math.sin(e.yaw) * 5, 0, e.z + Math.cos(e.yaw) * 5);
+  e.blind = 2; for (let t = 0; t < 1.9; t += DT) e.update(DT, t, p, false, gs); assert.equal(ev.length, 0);
+  for (let t = 0; t < 2; t += DT) e.update(DT, t, p, false, gs); assert.deepEqual(ev, ['eye']); assert.ok(gs.some((g) => g.state === 'suspect'));
+});
+test('the Baron shrugs off blows until he crashes, and falls after three phases', () => {
+  const l = buildArena(), ev = [], [b] = makeGuards(l, (e) => ev.push(e)), p = new Player(l); place(p, 0, 0, 8);
+  assert.equal(b.strike(p, 1), 'block');
+  const until = (f, s = 60) => { for (let t = 0; t < s; t += DT) { p.hp = 4; p.hurtT = 0; p.grounded = true; p.state = 'move'; p.sneak = false; p.noise = 0; p.x = Math.sin(t) * 7; p.z = 6; b.update(DT, p, false); if (f()) return true; } return false; };
+  assert.ok(until(() => ev.includes('quake'))); while (b.phase === 1) { assert.ok(until(() => b.open), 'never opened'); b.strike(p, 2); }
+  assert.ok(ev.includes('crash'));
+  assert.equal(b.phase, 2); assert.equal(b.strike(p, 2), 'block'); for (let k = 0; k < 2; k++) { b.rest = 0; b.yaw = 0; b.state = 'patrol'; place(p, b.x, 0, b.z - 1.5); assert.ok(b.behind(p, 2.4)); b.fall(); }
+  assert.equal(b.phase, 3); assert.ok(until(() => ev.includes('bomb'))); while (b.awake) b.bombed(); assert.ok(ev.includes('won'));
+});
+test('difficulty and alert level sharpen guards', () => {
+  const see = (s, h) => { SKILL.see = s; SKILL.heat = h; const g = makeGuards(buildLevel(), () => {})[0], p = { x: g.x, y: 0, z: g.z + 7, sneak: false, noise: 0, vx: 0, vz: 0, hp: 4 }; g.yaw = 0; g.pause = 99; for (let t = 0; t < 1; t += DT) g.update(DT, p, false); return g.alert ? 9 : g.detect; };
+  const a = see(0.75, 0), b = see(1.2, 0), c = see(1.2, 3); SKILL.see = 1; SKILL.heat = 0; assert.ok(a < b && b <= c, `${a} ${b} ${c}`);
 });

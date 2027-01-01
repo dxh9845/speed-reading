@@ -6,6 +6,10 @@ const HALF_CONE = 0.62;
 const HANDLERS = { patrol: 'patrolStep', suspect: 'suspectStep', search: 'searchStep', tend: 'tendStep' };
 const turn = (d) => Math.atan2(Math.sin(d), Math.cos(d));
 
+// Set by the game. `see` scales how sharp guards are, `swing` how fast they attack, and `heat` rises each time you're spotted.
+export const SKILL = { see: 1, swing: 1, heat: 0 };
+export const reachOf = () => (0.85 + 0.15 * SKILL.see) * (1 + 0.07 * SKILL.heat);
+
 export const TYPES = {
   hound: { hp: 3, walk: 1.8, chase: 5.7, range: 11, wind: 0.55, reach: 2.1, scale: 1, up: 6 },
   // Quick, frail, and whistles for the whole neighbourhood.
@@ -14,6 +18,8 @@ export const TYPES = {
   brute: { hp: 5, walk: 1.5, chase: 4.6, range: 10, wind: 0.8, reach: 2.6, scale: 1.28, up: 6, armour: true },
   // Throws from a distance, including at anyone perched overhead.
   slinger: { hp: 2, walk: 1.7, chase: 4.8, range: 13, wind: 0.65, reach: 1.9, scale: 0.97, up: 15, throws: true },
+  curator: { hp: 9, walk: 2.5, chase: 3, range: 13, wind: 1, reach: 1, scale: 0.95, up: 5 },
+  baron: { hp: 6, walk: 2.3, chase: 5, range: 13, wind: 0.75, reach: 3.2, scale: 1.5, up: 8 },
 };
 
 export class Guard {
@@ -54,7 +60,7 @@ export class Guard {
   // 0 if unseen, rising to 1 up close. Shadow and crouching shorten how far a guard can make you out.
   sees(p) {
     const d = Math.hypot(p.x - this.x, p.z - this.z), hot = this.alert;
-    const range = this.range * (hot ? 1.6 : 1);
+    const range = this.range * reachOf() * (hot ? 1.6 : 1);
     if (d > range || Math.abs(p.y - this.y) > (hot ? this.t.up : 3.2)) return 0;
     if (!hot && d > range * (p.sneak ? 0.45 + 0.65 * lightAt(this.level, p.x, p.y, p.z) : 0.7 + 0.4 * lightAt(this.level, p.x, p.y, p.z))) return 0;
     if (d > 0.8 && !this.inView(p, hot ? 2 : 1)) return 0;
@@ -82,7 +88,7 @@ export class Guard {
 
     // Sight fills the meter quickly up close and in the light, slowly in the gloom.
     if (sight) {
-      this.detect += dt * (0.3 + sight * 2.5) * (0.15 + 1.1 * lightAt(this.level, p.x, p.y, p.z)) * (p.sneak ? 0.6 : 1) * this.wake * (this.wary > 0 ? 1.4 : 1);
+      this.detect += dt * (0.3 + sight * 2.5) * (0.15 + 1.1 * lightAt(this.level, p.x, p.y, p.z)) * (p.sneak ? 0.6 : 1) * this.wake * (this.wary > 0 ? 1.4 : 1) * SKILL.see * (1 + 0.15 * SKILL.heat);
       this.seen = [p.x, p.z]; this.heading = [p.vx || 0, p.vz || 0];
     } else this.detect = Math.max(0, this.detect - dt * 0.25);
     if (!hidden && p.noise > d && Math.abs(p.y - this.y) < 2.5 && this.state !== 'suspect') this.suspect(p.x, p.z);
@@ -161,7 +167,7 @@ export class Guard {
     this.cant = dy > 1.8 && !t.throws ? this.cant + dt : Math.max(0, this.cant - dt * 2);
     if (this.timer <= 0 || this.cant > 6) { this.cant = 0; this.emit('lost', this); return this.startSearch(); }
     if (this.wind > 0) {
-      this.look(dt, dx, dz, 6); this.wind -= dt;
+      this.look(dt, dx, dz, 6); this.wind -= dt * SKILL.swing;
       if (this.wind <= 0) {
         if (this.throwing) { this.rest = 1.5; this.emit('throw', this); } else {
           this.rest = t.armour ? 1.3 : 0.85; this.lunge(dx, dz, 7);
@@ -234,6 +240,48 @@ export class Guard {
   countered(p) { this.wind = 0; this.stun = 1.5; this.hp -= 1; this.hitT = 0.3; this.lunge(this.x - p.x, this.z - p.z, 6); if (this.hp <= 0) this.fall(); }
   fall(stash = false) { Object.assign(this, { state: 'ko', timer: 50, detect: 0, wind: 0, stun: 0, tended: false, stashed: stash, hp: 0 }); this.emit('ko', this); }
 }
+// The curator strolls home once, stopping to look over his shoulder. Nobody else matters to him.
+export class Curator extends Guard {
+  reset() { super.reset(); Object.assign(this, { state: 'ko', stashed: true, timer: 1e9, back: 0, far: 0, done: false }); }
+  start() { super.reset(); Object.assign(this, { state: 'patrol', stashed: false, pause: 2, far: 0, back: 0, done: false }); const [x, z] = this.def.pts[1]; this.yaw = Math.atan2(x - this.x, z - this.z); }
+  // Pick up the trail again from the last corner he passed.
+  again() { const k = Math.max(0, this.wp - 1), [x, z] = this.def.pts[k]; this.start(); this.x = x; this.z = z; this.wp = Math.min(k + 1, this.def.pts.length - 1); this.pause = 3; }
+  update(dt, p, hidden) {
+    this.speed = 0; this.startle = Math.max(0, this.startle - dt);
+    if (this.stashed || this.done) return;
+    const sight = hidden ? 0 : this.sees(p), d = Math.hypot(p.x - this.x, p.z - this.z);
+    this.detect = sight ? this.detect + dt * (0.35 + sight * 2.2) * (0.2 + lightAt(this.level, p.x, p.y, p.z)) * SKILL.see : Math.max(0, this.detect - dt * 0.35);
+    if (d < 2.2 && Math.abs(p.y - this.y) < 2 && !p.sneak) this.detect += dt * 3;
+    this.far = d > 30 ? this.far + dt : 0;
+    if (this.detect >= 1) return this.emit('tailed', this);
+    if (this.far > 5) return this.emit('shaken', this);
+    const [x, z] = this.def.pts[this.wp];
+    if (this.pause > 0) { // halfway through each stop, he spins round
+      this.pause -= dt; const a = Math.atan2(x - this.x, z - this.z) + (this.pause < 1.9 && this.pause > 0.7 ? Math.PI : 0);
+      this.look(dt, Math.sin(a), Math.cos(a), 7); return;
+    }
+    if (this.walk(dt, x, z, this.t.walk)) { this.goal = null; if (++this.wp >= this.def.pts.length) { this.done = true; this.emit('home', this); } else this.pause = 2.6; }
+  }
+  behind() { return false; }
+  suspect() {} spot() {} calm() {}
+  strike() { this.emit('tailed', this); return 'block'; }
+}
+// A sweeping security lamp. Shadows don't help, but a pebble dazzles it for a while.
+export class Eye {
+  constructor(def, level, emit) { Object.assign(this, { half: 0.3, range: 13, sweep: 0.8, rate: 0.7, phase: 0, ...def, level, emit, detect: 0, blind: 0, hot: 0, mid: def.yaw }); }
+  reset() { this.detect = this.blind = this.hot = 0; }
+  update(dt, T, p, hidden, guards) {
+    this.blind = Math.max(0, this.blind - dt); this.hot = Math.max(0, this.hot - dt);
+    const swing = Math.sin(T * this.rate + this.phase);
+    this.yaw = this.mid + Math.max(-1, Math.min(1, swing * 1.25)) * this.sweep; // lingers at each end
+    const d = Math.hypot(p.x - this.x, p.z - this.z);
+    const seen = !hidden && !this.blind && p.state !== 'hidden' && d < this.range && p.y < this.y + 1 && this.y - p.y < 8 && Math.abs(turn(Math.atan2(p.x - this.x, p.z - this.z) - this.yaw)) < this.half && canSee(this.x, this.y, this.z, p.x, p.y + (p.sneak ? 0.6 : 1), p.z, this.level.boxes);
+    this.detect = seen ? this.detect + dt * 1.5 * SKILL.see : Math.max(0, this.detect - dt * 0.6);
+    if (this.detect < 1 || this.hot > 0) return;
+    this.detect = 0.6; this.hot = 6; this.emit('eye', this);
+    for (const g of guards) if (g.awake && Math.hypot(g.x - this.x, g.z - this.z) < 30 && Math.abs(g.y - p.y) < 3) g.suspect(p.x, p.z, true);
+  }
+}
 export function makeGuards(level, emit) {
   const navs = new Map();
   const navFor = (def) => {
@@ -242,7 +290,7 @@ export function makeGuards(level, emit) {
     if (!navs.has(key)) navs.set(key, new NavGrid(def.y, region, level.boxes));
     return navs.get(key);
   };
-  const list = level.guards.map((d) => new Guard(d, level, navFor(d), emit));
+  const list = level.guards.map((d) => new (d.Kind || Guard)(d, level, navFor(d), emit));
   for (const g of list) g.mates = list;
   return list;
 }

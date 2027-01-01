@@ -58,6 +58,20 @@ export function raycast(ox, oy, oz, dx, dy, dz, max, boxes) {
   return best;
 }
 
+// Moves platforms and crushers to where they should be at time T, carrying whoever stands on them.
+// Returns the crusher that caught the player, if any.
+export function moveBoxes(level, T, p) {
+  let caught = null;
+  for (const m of level.movers || []) {
+    const b = m.box, on = p.grounded && Math.abs(p.y - b.y1) < 0.08 && p.x + 0.3 > b.x0 && p.x - 0.3 < b.x1 && p.z + 0.3 > b.z0 && p.z - 0.3 < b.z1;
+    const [x, y, z] = m.at(T), dx = x - (b.x0 + b.x1) / 2, dy = y - b.y1, dz = z - (b.z0 + b.z1) / 2;
+    b.x0 += dx; b.x1 += dx; b.y0 += dy; b.y1 += dy; b.z0 += dz; b.z1 += dz;
+    if (on) { p.x += dx; p.y = b.y1; p.z += dz; }
+    else if (m.crush && hits(b, p.x, p.y, p.z, p.r, p.h)) { caught = m; p.z = p.z > (b.z0 + b.z1) / 2 ? b.z1 + p.r + 0.05 : b.z0 - p.r - 0.05; }
+  }
+  return caught;
+}
+
 export function canSee(ax, ay, az, bx, by, bz, boxes) {
   const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1;
   return raycast(ax, ay, az, dx / d, dy / d, dz / d, d, boxes) >= d - 0.01;

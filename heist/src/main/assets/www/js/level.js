@@ -1,3 +1,5 @@
+import { Curator } from './guards.js';
+
 // The city of Saltmarrow as plain data. Units are metres, Y is up, -Z is north.
 // A 5x5 grid of blocks, 24 m apart, each with a 16x16 m building and 8 m streets.
 export const PITCH = 24, HALF = 8, EDGE = 64;
@@ -179,6 +181,10 @@ export function buildLevel() {
     g(loop(42.5, -41.5, 54.5, -55), 0, { type: 'scout' }), g(loop(44, 20, 52, 28), 0, { type: 'slinger' }),
   ];
 
+  // The curator's walk home, and the security lamps in the gallery.
+  guards.push(g([[12, -12], [12, 12], [-12, 12], [-12, 36], [-36, 36], [-36, 12], [-36, -12]], 0, { type: 'curator', Kind: Curator }));
+  const eyes = [{ x: 8.7, y: 4.2, z: -31, yaw: -2.1, rate: 0.75 }, { x: -8.7, y: 4.2, z: -45, yaw: 1.9, sweep: 0.65, rate: 0.9 }, { x: -8.7, y: 4.2, z: -27.5, yaw: 1.3, sweep: 0.6, rate: 0.65, range: 11 }];
+
   const feathers = [
     [0, 9.2, 0], [24, 23.7, 24], [-24, 1.2, 12.9], [60, 1, 60], [-60, 1, -60], [60, 1, -60], [-60, 1, 60],
     [-36, 11.2, 2], [36, 11.7, -46], [8.3, 9, -53], [-5, 1.8, -36], [-48, 12, -51], [0, 9.6, 4], [48, 13.2, 48], [-12, 9.7, 26],
@@ -196,6 +202,9 @@ export function buildLevel() {
   const free = coins.filter((c) => !boxes.some((b) => b.y1 > c.y + 0.2 && b.y0 < c.y + 1 && c.x + 0.4 > b.x0 && c.x - 0.4 < b.x1 && c.z + 0.4 > b.z0 && c.z - 0.4 < b.z1));
 
   return {
+    name: 'city', bounds: [-63.5, -63.5, 63.5, 63.5], eyes, movers: [],
+    // Bramble's flares for the rooftop dash.
+    flares: [[24, 10, -24], [26, 8, 3], [30, 9, 19], [29, 9, 30.3], [17.5, 9, 30.3], [0, 6, 22], [-26, 8, 22], [-45, 12, 22], [-55.2, 12, 17], [-58.5, 16.5, 12]].map(([x, y, z]) => ({ x, y, z })), dashStart: { x: 0, y: 8, z: -38 },
     awnings, gables, hides, lamps,
     boxes, pipes, buildings, wires, spires, hooks, lasers, guards, feathers, coins: free,
     spawn: { x: 0, y: 8, z: 50 }, safehouse: { x: -4, y: 8, z: 47 },
@@ -215,8 +224,8 @@ export function removeTagged(level, tag) { level.boxes = level.boxes.filter((b) 
 
 // How well lit a spot is, from 0 (pitch dark) to 1. Below 0.5 counts as shadow.
 export function lightAt(level, x, y, z) {
-  const indoors = Math.abs(x) < 10 && z < -16 && z > -56 && y < 7;
-  let l = indoors ? 0.6 : y > 5 ? 0.4 : 0.22;
+  const indoors = level.name === 'city' && Math.abs(x) < 10 && z < -16 && z > -56 && y < 7;
+  let l = level.gloom ?? (indoors ? 0.6 : y > 5 ? 0.4 : 0.22);
   for (const q of level.lamps) {
     if (!q.on || Math.abs(y - q.y) > 4) continue;
     const d = Math.hypot(q.x - x, q.z - z);

@@ -15,6 +15,7 @@ export class Player {
       x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, yaw: Math.PI, state: 'move', grounded: true, jumps: 0,
       coyote: 0, buffer: 0, held: 0, cool: 0, attackT: 0, hurtT: 0, glide: false, assist: null, on: null, sneak: false, noise: 0, wall: null, stride: 0,
       combo: 0, comboT: 0, swingLen: 0.3, atkBuf: 0, rollT: 0, rollCool: 0, landT: 0, flipT: 0, dive: null, actT: 0, push: 0,
+      flow: 0, dashT: 0, dashed: false, lastWall: '', touch: null, touchT: 0, wallT: 0, slide: 0, h: 1.5,
     });
   }
 
@@ -39,9 +40,15 @@ export class Player {
       this.comboT = this.attackT + 0.45; this.atkBuf = 0; this.noise = 2.5;
       this.emit('swipe', this.combo);
     }
+    // Flow builds as moves are chained, lifts top speed, and drains away when you dawdle.
+    this.touchT = Math.max(0, this.touchT - dt);
+    this.flow = Math.max(0, this.flow - dt * (Math.hypot(this.vx, this.vz) > 4 || !['move', 'spire'].includes(this.state) ? 0.07 : 0.45));
     this[this.state](dt, i);
     if (this.soft) this.noise *= 0.45;
   }
+
+  get pace() { return RUN * (1 + 0.28 * this.flow); }
+  chain(n = 0.14) { this.flow = Math.min(1, this.flow + n); }
 
   face(x, z, dt, rate = 14) {
     if (Math.hypot(x, z) < 0.05) return;
@@ -53,19 +60,22 @@ export class Player {
     const mag = Math.hypot(i.mx, i.mz);
     if (this.assist) return this.fly(dt, i);
     if (this.dive) this.home();
-    const top = this.glide ? 8.6 : i.sneak && this.grounded ? SNEAK : this.attackT > 0 && this.grounded ? 2.5 : RUN;
+    if (i.rollP && !this.grounded && !this.dashed && !this.dive) this.dash(i);
+    if (this.dashT > 0) { this.dashT -= dt; this.vx = this.hx * 15; this.vz = this.hz * 15; this.vy = Math.max(this.vy, 0.5); }
+    const top = this.glide ? 8.6 + 1.6 * this.flow : i.sneak && this.grounded ? SNEAK : this.attackT > 0 && this.grounded ? 2.5 : this.pace;
     const acc = (this.grounded ? 55 : 24) * dt;
     const dx = i.mx * top - this.vx, dz = i.mz * top - this.vz, dd = Math.hypot(dx, dz);
-    const k = this.dive ? 0 : dd > acc ? acc / dd : 1;
+    const k = this.dive || this.dashT > 0 ? 0 : dd > acc ? acc / dd : 1;
     this.vx += dx * k; this.vz += dz * k;
     if (this.attackT <= 0 && !this.dive) this.face(i.mx, i.mz, dt);
 
-    if (this.grounded) { this.coyote = 0.12; this.jumps = 0; } else this.coyote = Math.max(0, this.coyote - dt);
+    if (this.grounded) { this.coyote = 0.12; this.jumps = 0; this.lastWall = ''; this.dashed = false; } else this.coyote = Math.max(0, this.coyote - dt);
     if (this.grounded && (i.free || i.auto) && !i.sneak && mag > 0.7 && this.freerun(i, mag)) return;
     const gap = i.auto && !this.grounded ? this.y - floorAt(this.x, this.y, this.z, this.level.boxes) : 0;
     // One-thumb play spends the double jump when a wall is coming up that the first jump won't clear.
     if (i.auto && !this.grounded && this.jumps === 1 && this.vy < 0 && gap > 2.5 && mag > 0.7 &&
       raycast(this.x, this.y + 0.1, this.z, i.mx / mag, 0, i.mz / mag, 6, this.level.boxes) < 6) this.buffer = 0.1;
+    if (this.buffer > 0 && this.coyote <= 0 && this.touchT > 0 && this.kick(i)) return;
     if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 2)) {
       const first = this.coyote > 0;
       this.buffer = this.coyote = 0;
@@ -86,14 +96,17 @@ export class Player {
 
     const wasAir = !this.grounded, fall = this.vy, from = this.y;
     moveBody(this, dt, this.level.boxes);
+    if (this.wall && !this.grounded) { this.touch = this.wall; this.touchT = 0.14; }
     if (fall < 0) for (const a of this.level.awnings) {
       if (from < a.y - 0.05 || this.y > a.y + 0.05 || Math.abs(this.x - a.x) > a.w / 2 + 0.2 || Math.abs(this.z - a.z) > a.d / 2 + 0.2) continue;
       // Holding jump (or one-thumb play) rides the bounce for extra height.
       Object.assign(this, { y: a.y + 0.06, vy: i.jump || i.auto ? 16 : 12.5, grounded: false, jumps: 1, coyote: 0, held: 0, glide: false, dive: null, cool: 0.35, flipT: 0.5, noise: 3 });
-      this.emit('bounce', a); return;
+      this.dashed = false; this.lastWall = ''; this.chain(0.2); this.emit('bounce', a); return;
     }
     if (this.grounded && wasAir) {
       if (this.dive) { this.dive = null; this.landT = 0.3; this.vx = this.vz = 0; this.noise = 5; this.emit('slam'); }
+      // Land hard while moving and you tumble out of it, keeping your speed.
+      else if (fall < -12 && mag > 0.6 && !i.sneak && floorAt(this.x + (i.mx / mag) * 3.2, this.y + 0.1, this.z + (i.mz / mag) * 3.2, this.level.boxes) > this.y - 0.5) { this.noise = 3; this.chain(0.08); this.startRoll({ mx: i.mx, mz: i.mz }); return; }
       else if (fall < -4) { this.landT = Math.min(0.26, -fall / 60); this.noise = i.sneak ? 2 : 6; this.emit('land'); }
     }
     if (this.grounded && mag > 0.1) {
@@ -108,6 +121,49 @@ export class Player {
       if (up > 0 && up < 1.25 && -(i.mx * this.wall.nx + i.mz * this.wall.nz) > 0.3) this.vy = Math.sqrt(2 * GRAVITY * (up + 0.25));
     }
     this.grab(i, mag);
+    if (this.state === 'move' && !this.grounded && mag > 0.6) this.tryWall(i);
+  }
+
+  dash(i) {
+    const m = Math.hypot(i.rx || 0, i.rz || 0) > 0.1 ? [i.rx, i.rz] : Math.hypot(i.mx, i.mz) > 0.1 ? [i.mx, i.mz] : [Math.sin(this.yaw), Math.cos(this.yaw)], l = Math.hypot(...m);
+    this.hx = m[0] / l; this.hz = m[1] / l; this.yaw = Math.atan2(this.hx, this.hz);
+    this.dashed = true; this.dashT = 0.17; this.glide = false; this.attackT = 0; this.chain(0.06); this.emit('dash');
+  }
+  // Spring off a wall that is too tall to jump over. Each wall gives one kick until you touch something else.
+  kick(i) {
+    const w = this.touch, id = `${w.nx},${w.nz}`;
+    if (w.top - this.y < 3.2 && this.jumps < 2 || w.top - this.y < 0.8 || this.lastWall === 'k' + id) return false;
+    const along = w.nx ? [0, i.mz] : [i.mx, 0];
+    Object.assign(this, { buffer: 0, touchT: 0, lastWall: 'k' + id, jumps: 1, dashed: false, held: 0, glide: false, flipT: 0.42, cool: 0.1, vx: w.nx * 7 + along[0] * 4, vz: w.nz * 7 + along[1] * 4, vy: 10 });
+    this.yaw = Math.atan2(this.vx, this.vz); this.chain(0.16); this.emit('kick'); return true;
+  }
+  wallAt(nx, nz, y) { return raycast(this.x, this.y + y, this.z, -nx, 0, -nz, 0.75, this.level.boxes) < 0.7; }
+  // Running alongside a tall wall in mid-air sticks you to it for a second.
+  tryWall(i) {
+    if (this.cool > 0 || i.sneak || this.glide || this.dive || this.assist || this.vy > 7 || this.vy < -13) return;
+    const X = Math.abs(this.vx) > Math.abs(this.vz), v = X ? this.vx : this.vz, s = Math.sign(v), into = X ? i.mz : i.mx;
+    if (Math.abs(v) < 4.5 || (X ? i.mx : i.mz) * s < 0.5) return;
+    for (const q of [1, -1]) {
+      const nx = X ? 0 : q, nz = X ? q : 0, id = `r${nx},${nz}`;
+      if (into * q > -0.05 || this.lastWall === id || !this.wallAt(nx, nz, 0.3) || !this.wallAt(nx, nz, 1.7)) continue;
+      if (floorAt(this.x, this.y, this.z, this.level.boxes) > this.y - 0.5 || raycast(this.x, this.y + 0.8, this.z, X ? s : 0, 0, X ? 0 : s, 1.6, this.level.boxes) < 1.6) continue;
+      Object.assign(this, { state: 'wallrun', lastWall: id, wallT: 1.15, wn: [nx, nz], wt: [X ? s : 0, X ? 0 : s], vy: Math.max(this.vy, 3.4), jumps: 1, dashed: false, dashT: 0 });
+      this.chain(0.16); this.emit('wallrun'); return;
+    }
+  }
+  wallrun(dt, i) {
+    const [nx, nz] = this.wn, [tx, tz] = this.wt, v = this.pace * 1.12;
+    this.wallT -= dt; this.vy -= 6.5 * dt; this.vx = tx * v - nx * 0.5; this.vz = tz * v - nz * 0.5;
+    moveBody(this, dt, this.level.boxes);
+    this.yaw = Math.atan2(tx, tz);
+    this.stride += v * dt; if (this.stride > 1.9) { this.stride = 0; this.emit('step'); }
+    const mag = Math.hypot(i.mx, i.mz);
+    if (i.auto && this.wallT < 0.2 && mag > 0.5) this.buffer = 0.1;
+    if (this.buffer > 0) {
+      Object.assign(this, { state: 'move', buffer: 0, held: 0, jumps: 1, cool: 0.18, flipT: 0.42 });
+      if (this.aim(i, 11)) return;
+      this.vx = tx * v * 0.95 + nx * 4.5; this.vz = tz * v * 0.95 + nz * 4.5; this.vy = 10; this.lastWall = `k${nx},${nz}`; this.chain(0.1); this.emit('kick');
+    } else if (this.grounded || this.wallT <= 0 || i.mx * tx + i.mz * tz < 0.1 || !this.wallAt(nx, nz, 0.5) || Math.abs(tx ? this.vx : this.vz) < 1) { this.state = 'move'; this.cool = 0.15; this.touchT = 0; }
   }
 
   freerun(i, mag) {
@@ -167,11 +223,13 @@ export class Player {
     this.state = 'roll'; this.rollT = 0.4; this.rollCool = 0.55; this.attackT = 0; this.emit('roll');
   }
   roll(dt) {
-    this.rollT -= dt;
-    const v = 5 + 17 * Math.max(0, this.rollT);
+    this.rollT -= dt; this.h = 0.75;
+    const v = this.pace * 0.72 + 17 * Math.max(0, this.rollT);
     this.vx = this.hx * v; this.vz = this.hz * v; this.vy -= GRAVITY * dt;
     moveBody(this, dt, this.level.boxes);
-    if (this.rollT <= 0 || !this.grounded) { this.state = 'move'; this.jumps = this.grounded ? 0 : 1; }
+    // Keep rolling while there's no headroom to stand.
+    const low = raycast(this.x, this.y + 0.4, this.z, 0, 1, 0, 1.1, this.level.boxes) < 1.1;
+    if ((this.rollT <= 0 && !low) || !this.grounded) { this.h = 1.5; this.state = 'move'; this.jumps = this.grounded ? 0 : 1; }
   }
   // Silent knock-out from behind.
   startTakedown(g) {
@@ -228,8 +286,8 @@ export class Player {
 
   attach(state, o) {
     const speed = Math.hypot(this.vx, this.vz);
-    this.state = state; this.on = o; this.glide = false; this.assist = null; this.jumps = 0;
-    if (state === 'wire') this.t = clamp(this.along(o), 0.02, 0.98);
+    this.state = state; this.on = o; this.glide = false; this.assist = null; this.jumps = 0; this.lastWall = ''; this.dashed = false; this.dashT = 0; this.chain(state === 'pipe' ? 0.03 : 0.14);
+    if (state === 'wire') { this.t = clamp(this.along(o), 0.02, 0.98); this.slide = (this.vx * (o.bx - o.ax) + this.vz * (o.bz - o.az)) / o.len; }
     if (state === 'spire') Object.assign(this, { x: o.x, y: o.y, z: o.z });
     if (state === 'pipe') { this.x = o.x + o.nx * 0.45; this.z = o.z + o.nz * 0.45; this.yaw = Math.atan2(-o.nx, -o.nz); }
     if (state === 'swing') {
@@ -259,7 +317,11 @@ export class Player {
   }
   wire(dt, i) {
     const w = this.on, ux = (w.bx - w.ax) / w.len, uz = (w.bz - w.az) / w.len;
-    const v = (i.mx * ux + i.mz * uz) * (i.sneak ? 2.6 : 5.5);
+    // Hold a direction and you grind along, faster downhill. Sneaking keeps to a careful walk.
+    const want = i.mx * ux + i.mz * uz, hill = clamp(((w.ay - w.by) / w.len) * 9, -2.5, 3);
+    const aimV = Math.abs(want) < 0.3 ? 0 : i.sneak ? want * 2.6 : Math.sign(want) * (8.2 + 2 * this.flow) + hill;
+    this.slide += clamp(aimV - this.slide, -22 * dt, 22 * dt);
+    const v = this.slide;
     this.walk = v;
     this.t += (v * dt) / w.len;
     this.face(ux * v, uz * v, dt, 10);
@@ -270,8 +332,8 @@ export class Player {
     if (this.t <= 0 || this.t >= 1) {
       const s = this.t >= 1 ? 1 : -1;
       this.x += ux * s * 0.5; this.z += uz * s * 0.5;
-      this.state = 'move'; this.on = null; this.cool = 0.3; this.vx = ux * s * 3; this.vz = uz * s * 3; this.vy = 0;
-    } else if (this.buffer > 0) this.leave(i, i.mx * RUN, JUMP, i.mz * RUN);
+      this.state = 'move'; this.on = null; this.cool = 0.3; this.vx = ux * Math.max(3, Math.abs(v)) * s; this.vz = uz * Math.max(3, Math.abs(v)) * s; this.vy = 0;
+    } else if (this.buffer > 0) this.leave(i, i.mx * this.pace, JUMP, i.mz * this.pace);
   }
   pipe(dt, i) {
     const p = this.on, v = clamp(-(i.mx * p.nx + i.mz * p.nz) * 1.3, -1, 1) * 4.8;
@@ -302,7 +364,7 @@ export class Player {
 
   hurt(fromX, fromZ) {
     if (this.hurtT > 0 || this.hp <= 0 || this.state === 'roll' || this.state === 'takedown') return false;
-    this.hp--; this.hurtT = 1.3;
+    this.hp--; this.hurtT = 1.3; this.flow = 0; this.h = 1.5; this.dashT = 0;
     const dx = this.x - fromX, dz = this.z - fromZ, d = Math.hypot(dx, dz) || 1;
     this.state = 'move'; this.on = null; this.assist = null; this.dive = null; this.cool = 0.4; this.attackT = this.comboT = 0;
     this.vx = (dx / d) * 8; this.vz = (dz / d) * 8; this.vy = 5; this.grounded = false;
