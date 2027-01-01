@@ -88,6 +88,10 @@ wires, swing on hooks, lift guards' pockets, then rob the museum and run for it.
 cd heist/tests && node --test      # game rules and level checks, no device needed
 ```
 
+There are three control schemes, switchable from the pause menu: **Buttons**, **Swipe**
+(tap to jump, drag to look, push gently to sneak) and **One thumb** (steer, and the
+magpie jumps, glides and leaps by itself, in portrait too).
+
 CI uploads it as the `magpie-debug-apk` artifact. The game is plain JavaScript and
 [three.js](https://threejs.org) in `heist/src/main/assets/www`, with no bundler, and
 `MainActivity.kt` is a full-screen offline WebView around it. To play on a computer,

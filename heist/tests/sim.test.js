@@ -101,3 +101,38 @@ test('the open skylight drops you into the museum', () => {
   const l = buildLevel(); removeTagged(l, 'skylight');
   const p = new Player(l); place(p, 0, 9, -21.5); p.grounded = false; run(p, 3, {}); assert.equal(p.y, 0);
 });
+
+// Free running: no jump button anywhere below.
+test('one thumb: steering alone crosses the plaza by spire', () => {
+  const l = buildLevel(), p = new Player(l); place(p, 0, 6, 22);
+  const seen = new Set();
+  run(p, 14, { mz: -1, auto: true }, (q) => { if (q.state === 'spire') seen.add(q.on); return q.grounded && q.z < -16; });
+  assert.equal(seen.size, 3); assert.equal(p.y, 8);
+});
+test('one thumb: steering alone jumps and glides over a street', () => {
+  const l = buildLevel(), p = new Player(l); place(p, -19, 7, 46);
+  run(p, 7, { mz: 0, mx: -1, auto: true }, (q) => q.x < -40.5 && q.grounded);
+  assert.ok(p.x < -40 && p.y >= 9, `at ${p.x},${p.y}`); // the roof, or the hut on it
+});
+test('one thumb: hooks swing and release by themselves', () => {
+  const l = buildLevel(), p = new Player(l); place(p, 31, 8, 0); let swung = false;
+  run(p, 6, { mx: 1, auto: true }, (q) => { swung ||= q.state === 'swing'; return swung && q.grounded; });
+  assert.ok(swung); assert.equal(p.y, 12);
+});
+test('free running steps onto wires and vaults crates, but sneaking stays put', () => {
+  const l = buildLevel(), p = new Player(l); place(p, 3, 8, 44);
+  assert.ok(run(p, 2, { mx: 1, free: true }, (q) => q.state === 'wire'));
+  place(p, -14, 0, 14); assert.ok(run(p, 2, { mx: 1, free: true }, (q) => q.grounded && q.y === 1.3));
+  const ev = []; const s = new Player(l, (e) => ev.push(e)); place(s, 0, 8, 41.5); run(s, 0.5, { mz: -1, free: true, sneak: true });
+  assert.ok(!ev.includes('jump') && !ev.includes('leap'));
+});
+test('one thumb: from any roof, running at the next one lands on something climbable', () => {
+  const l = buildLevel(), p = new Player(l); let fell = 0, tries = 0;
+  for (const b of l.buildings) for (const [mx, mz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const n = l.buildings.find((o) => o.i === b.i + mx && o.j === b.j + mz); if (!n || n.h - b.h > 3) continue;
+    tries++; place(p, b.x + (mz ? -1.5 : 0), b.h, b.z + (mx ? 1.5 : 0));
+    const over = (q) => Math.abs(q.x - n.x) < 8.4 && Math.abs(q.z - n.z) < 8.4 && q.grounded && q.y >= n.h - 0.1;
+    if (!run(p, 7, { mx, mz, auto: true }, over)) fell++;
+  }
+  assert.ok(tries > 40 && fell <= tries * 0.1, `${fell} of ${tries} crossings failed`);
+});

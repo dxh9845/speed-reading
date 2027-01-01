@@ -15,7 +15,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // ---------- saved progress ----------
 const KEY = 'magpie.v1';
-const FRESH = { stage: 0, coins: 0, feathers: [], up: {}, sens: 1, sound: true, best: 0 };
+const FRESH = { stage: 0, coins: 0, feathers: [], up: {}, sens: 1, sound: true, best: 0, scheme: '', free: true };
 let save = { ...FRESH };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* private mode: play without saving */ }
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* ignore */ } };
@@ -35,7 +35,7 @@ function resize() {
 let baseFov = 58;
 addEventListener('resize', resize); resize();
 
-const input = new Input($('zone'), $('stick'), $('knob')); input.sens = save.sens;
+const input = new Input($('zone'), $('stick'), $('knob')); input.sens = save.sens; useScheme(save.scheme || 'buttons');
 let level, city, player, guards, rigs = [], thief, egg, fuses, plumes, coinMesh, coins, puffs;
 let world; // everything rebuilt by load()
 const shadowTex = radial([[0, 'rgba(4,16,20,.75)'], [0.6, 'rgba(4,16,20,.45)'], [1, 'rgba(4,16,20,0)']]);
@@ -96,7 +96,7 @@ const STAGES = [
     enter() { photosDone = []; startScope(); }, marks: () => [], update() { if (mode === 'play') startScope(); } },
   { goal: () => `Lift keys from the marked guards: ${keys} of 3`, resume: 2,
     talk: ['Got them. The alarm panel needs three keys, and three hounds on street patrol are carrying them.',
-      'Turn on Sneak, creep up behind a hound and lift from their pocket. Stay out of the lantern light. It shows exactly what they can see.',
+      () => (save.scheme === 'buttons' ? 'Turn on Sneak, creep' : 'Push the stick gently to sneak, creep') + ' up behind a hound and lift from their pocket. Stay out of the lantern light. It shows exactly what they can see.',
       "Don't whack the ones with keys. They go down on top of their pockets, and you'd have to wait for them to get up again."],
     enter() { keys = 0; for (const g of guards) if (g.def.key) { g.hasKey = true; g.lifted = 0; } },
     marks: () => guards.filter((g) => g.def.key && g.hasKey && g.awake), update() { if (keys >= 3) go(3); } },
@@ -105,7 +105,7 @@ const STAGES = [
       'Give each box a good whack with your umbrella. A guard who never sees you coming goes down in one, too.'],
     marks: () => fuses.filter((f) => !f.dead), update() { if (fuses.every((f) => f.dead)) go(4); } },
   { goal: 'Drop in through the museum skylight', resume: 4,
-    talk: ["That's the grid down and the skylight open. Get onto the museum roof and drop in. Hold Jump to open your umbrella and land softly."],
+    talk: ["That's the grid down and the skylight open. Get onto the museum roof and drop in. Your umbrella will give you a soft landing."],
     enter() { openSkylight(); }, marks: () => [level.skylight], update() { if (inMuseum() && player.grounded) go(5); } },
   { goal: 'Reach the Moonstone at the far end', resume: 4,
     talk: ["You're in. Three hounds and moving lasers between you and the Moonstone. Time your jumps, and use the display cases."],
@@ -149,7 +149,7 @@ let lines = [], after = null;
 function say(list, then) { lines = [...list]; after = then; mode = 'talk'; input.clear(); document.body.classList.add('calm'); nextLine(); }
 function nextLine() {
   if (!lines.length) { $('talk').hidden = true; document.body.classList.remove('calm'); mode = 'play'; if (after) { const f = after; after = null; f(); } return; }
-  $('line').textContent = lines.shift(); $('talk').hidden = false; sfx('talk');
+  const l = lines.shift(); $('line').textContent = typeof l === 'function' ? l() : l; $('talk').hidden = false; sfx('talk');
 }
 $('talk').addEventListener('click', () => { if (mode === 'talk') nextLine(); });
 function panel(title, body, menu) {
@@ -157,15 +157,45 @@ function panel(title, body, menu) {
   $('panel').hidden = false; $('pBody').scrollTop = 0;
 }
 let back = 'play';
-function closePanel() { $('panel').hidden = true; mode = back; input.clear(); }
-const HOW = `<div class="list"><div><b>Move and look</b>Left thumb steers. Drag on the right to look round. Keys: WASD, drag or arrows.</div><div><b>Jump, jump again, hold</b>Tap twice for a double jump. Hold on the way down to glide. Key: Space.</div>
-<div><b>Climb everything</b>Pipes, wires, spires and hooks glint green. Aim at one and jump. You grab on by yourself.</div><div><b>Sneak</b>Quiet feet and harder to spot. Hounds hear you run. Key: Shift.</div>
-<div><b>Lift and whack</b>From behind, lift coins with E, or whack with F. One hit if they haven't seen you, three if they have.</div><div><b>Stay healthy</b>Every ten coins you pick up mends a feather. The safehouse heals you fully and sells gear.</div></div>`;
+let closing = null; // runs once when the panel shuts
+function closePanel() { $('panel').hidden = true; mode = back; input.clear(); const f = closing; closing = null; f?.(); }
+const SCHEMES = {
+  buttons: ['Buttons', 'Stick on the left, Jump, Whack and Sneak on the right. Slide off any button to look.',
+    '<circle cx="24" cy="38" r="11"/><circle class="f" cx="28" cy="34" r="5"/><circle class="f" cx="98" cy="42" r="8"/><circle class="f" cx="80" cy="45" r="6"/><circle class="f" cx="86" cy="29" r="6"/>'],
+  swipe: ['Swipe', 'Stick on the left. On the right, tap to jump and drag to look. Push gently to sneak.',
+    '<circle cx="24" cy="38" r="11"/><circle class="f" cx="28" cy="34" r="5"/><circle class="f" cx="86" cy="36" r="5"/><circle cx="86" cy="36" r="10"/><path d="M70 20h32M75 15l-5 5 5 5M97 15l5 5-5 5"/>'],
+  thumb: ['One thumb', 'Steer from anywhere. Wren jumps, glides and leaps alone. Tap to jump, lift or whack.',
+    '<circle cx="60" cy="38" r="12"/><circle class="f" cx="65" cy="32" r="5"/><path d="M28 24q32-26 64 0M84 23l8 1 1-8"/>'],
+};
+const HELP = {
+  buttons: { look: 'Left thumb steers. Drag the right side to look, even starting from a button.', jump: 'Tap Jump twice for a double jump. Hold it on the way down to glide.', sneak: 'Tap Sneak for quiet feet. Hounds hear you run.', hit: 'From behind, tap Lift for coins or Whack to knock them out.' },
+  swipe: { look: 'Left thumb steers. Drag the right side to look.', jump: 'Tap the right side to jump. Tap again in the air to double jump, and keep holding to glide.', sneak: 'Push the stick gently. The ring turns green. Hounds hear you run.', hit: 'Lift and Whack buttons appear when a target is in range.' },
+  thumb: { look: 'Drag anywhere to steer. The camera follows, or a second finger drags it.', jump: 'Keep pushing and Wren jumps gaps, glides and leaps from spires. Tap to jump yourself.', sneak: 'Push gently. The ring turns green, and you stop at edges instead of leaping.', hit: 'Tap when close to a hound: it lifts from behind, and whacks otherwise.' },
+};
+function howTo() {
+  const h = HELP[save.scheme || 'buttons'];
+  return `<div class="list"><div><b>Move and look</b>${h.look}</div><div><b>Jump and glide</b>${h.jump}</div><div><b>Climb everything</b>Pipes, wires, spires and hooks glint green. Aim at one and jump. You grab on by yourself.</div><div><b>Sneak</b>${h.sneak}</div>
+<div><b>Lift and whack</b>${h.hit} One whack if they haven't seen you, three if they have.</div><div><b>Stay healthy</b>Every ten coins you pick up mends a feather. The safehouse heals you fully and sells gear.</div><div><b>Keyboard</b>WASD and Space. Arrows or mouse drag look. Shift sneaks, E lifts, F whacks.</div></div>`;
+}
+function useScheme(s) {
+  input.setScheme(s); document.body.dataset.scheme = s;
+  try { globalThis.Shell?.allowPortrait(s === 'thumb'); } catch { /* only in the Android app */ }
+}
+function chooseScheme(done, onClose) {
+  const now = save.scheme || 'buttons';
+  panel('How do you want to play?', `<div class="schemes">${Object.entries(SCHEMES).map(([id, [n, d, art]]) => `<button data-scheme="${id}" aria-pressed="${id === now}"><svg viewBox="0 0 120 60"><rect x="2" y="2" width="116" height="56" rx="9"/>${art}</svg><b>${n}</b>${d}</button>`).join('')}</div>`,
+    [['Done', () => { save.scheme ||= 'buttons'; store(); done(); }, 'go'], [`Free running: ${save.free || now === 'thumb' ? 'on' : 'off'}`, () => { save.free = !save.free; store(); chooseScheme(done, onClose); }]]);
+  $('pMenu').lastChild.disabled = now === 'thumb'; $('pMenu').lastChild.title = 'Jump gaps and vault obstacles without pressing anything';
+  if (onClose) closing = onClose;
+  for (const b of document.querySelectorAll('.schemes [data-scheme]')) b.onclick = () => { save.scheme = b.dataset.scheme; store(); useScheme(save.scheme); chooseScheme(done, onClose); };
+}
 function pause() {
   if (mode !== 'play' && mode !== 'scope') return;
-  back = mode; pauseAudio(true);
-  panel('Paused', `<label>Camera speed<input type="range" id="sens" min="0.4" max="2" step="0.1" value="${save.sens}"></label>${HOW}`,
-    [['Resume', resume, 'go'], [`Sound: ${save.sound ? 'on' : 'off'}`, (e) => { save.sound = !save.sound; setSound(save.sound); store(); e.target.textContent = `Sound: ${save.sound ? 'on' : 'off'}`; }],
+  back = mode; pauseAudio(true); showPause();
+}
+function showPause() {
+  panel('Paused', `<label>Camera speed<input type="range" id="sens" min="0.4" max="2" step="0.1" value="${save.sens}"></label>${howTo()}`,
+    [['Resume', resume, 'go'], ['Controls', () => chooseScheme(showPause)], [`Sound: ${save.sound ? 'on' : 'off'}`, (e) => { save.sound = !save.sound; setSound(save.sound); store(); e.target.textContent = `Sound: ${save.sound ? 'on' : 'off'}`; }],
       ['Back to safehouse', () => { resume(); mode = 'play'; $('scope').hidden = true; document.body.classList.remove('calm', 'spy'); begin(); }], ...(stage === 7 ? [['Play the job again', () => { resume(); replay(); }]] : [])]);
   $('sens').oninput = (e) => { save.sens = input.sens = +e.target.value; store(); };
 }
@@ -212,7 +242,12 @@ const buzz = (ms) => { try { navigator.vibrate?.(ms); } catch { /* unsupported *
 function onPlayer(e) {
   if (e === 'hurt') { sfx('hurt'); flash(true); buzz(60); shake = 0.35; run.hits++; hud(); if (player.hp <= 0) die(); return; }
   sfx(e);
-  if (e === 'swipe') setTimeout(strike, 110);
+  if (e === 'swipe') {
+    // Turn to, and lunge at, whatever is in range, so a whack never needs lining up.
+    const o = target(3.2);
+    if (o) { const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz) || 1; player.yaw = Math.atan2(dx, dz); if (d > 1.3 && player.grounded) { player.vx = (dx / d) * 9; player.vz = (dz / d) * 9; } }
+    setTimeout(strike, 110);
+  }
   if (e === 'land') burst(player, 0xd8cdb4, 5, 1.5);
   if (e === 'jump2') burst(player, 0xf8efdc, 6, 2);
 }
@@ -223,9 +258,15 @@ function onGuard(e, g) {
   if (e === 'struck') { sfx('thump'); burst(g, 0xf0664a, 8, 3); }
   if (e === 'ko') { sfx('thump'); shake = 0.15; pop('Thwack!', g); burst(g, 0xf2b632, 16, 4); gain(10); }
 }
+function target(r) {
+  let best = null, bd = r;
+  for (const o of [...guards.filter((g) => g.awake), ...fuses.filter((f) => !f.dead)]) { const d = Math.hypot(o.x - player.x, o.z - player.z); if (d < bd && Math.abs(o.y - player.y) < 1.8) { bd = d; best = o; } }
+  return best;
+}
 function strike() {
   if (mode !== 'play') return;
-  const reach = (o, r) => { const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz); return d < r && Math.abs(o.y - player.y) < 1.8 && (d < 0.9 || Math.abs(wrap(Math.atan2(dx, dz) - player.yaw)) < 1.1); };
+  const reach = (o, r) => { // the swing already turned us towards any target
+    const dx = o.x - player.x, dz = o.z - player.z, d = Math.hypot(dx, dz); return d < r && Math.abs(o.y - player.y) < 1.8 && (d < 0.9 || Math.abs(wrap(Math.atan2(dx, dz) - player.yaw)) < 1.1); };
   for (const g of guards) if (g.awake && reach(g, 2.3)) { g.strike(player); return; }
   for (const f of fuses) if (!f.dead && reach(f, 2.4)) {
     f.dead = true; f.mesh.rotation.z = 0.3; f.mesh.scale.y = 0.7; sfx('zap'); shake = 0.25; buzz(50); pop('Zzzap!', f); burst(f, 0xa8fff0, 24, 5); hud();
@@ -274,7 +315,7 @@ function updateScope(dt) {
 // ---------- per-frame ----------
 function step(dt, first) {
   const sin = Math.sin(cam.yaw), cos = Math.cos(cam.yaw);
-  const i = { mx: cos * input.x - sin * input.y, mz: -sin * input.x - cos * input.y, jump: input.jump, jumpP: first.jump, attackP: first.attack, sneak: input.sneak };
+  const i = { mx: cos * input.x - sin * input.y, mz: -sin * input.x - cos * input.y, jump: input.jump, jumpP: first.jump, attackP: first.attack, sneak: input.sneak || input.soft, free: save.free, auto: save.scheme === 'thumb' };
   player.update(dt, i);
   if (player.glide && save.feathers.length >= 15) player.vy = Math.max(player.vy, -0.9);
   player.x = clamp(player.x, -63.5, 63.5); player.z = clamp(player.z, -63.5, 63.5);
@@ -312,9 +353,10 @@ function updateCamera(dt) {
     camera.lookAt(player.x - Math.cos(a) * side, player.y + (camera.aspect < 1 ? 1 : 0.95), player.z + Math.sin(a) * side);
     camera.fov = baseFov; camera.updateProjectionMatrix(); return;
   }
-  cam.yaw -= input.lookX; cam.pitch = clamp(cam.pitch + input.lookY, -0.55, 1.25); input.lookX = input.lookY = 0;
+  const ease = 1 - Math.exp(-dt * 30), lx = input.lookX * ease, ly = input.lookY * ease; // smooths uneven touch events
+  cam.yaw -= lx; cam.pitch = clamp(cam.pitch + ly, -0.55, 1.25); input.lookX -= lx; input.lookY -= ly;
   // The camera drifts round behind you unless you've just moved it yourself.
-  if (mode === 'play' && performance.now() - input.lastLook > 900) cam.yaw -= input.x * dt * (input.y < -0.5 ? 0.5 : 1.25);
+  if (mode === 'play' && performance.now() - input.lastLook > 900) cam.yaw -= input.x * dt * (input.y < -0.5 ? 0.6 : 1) * (save.scheme === 'thumb' ? 2.1 : save.scheme === 'swipe' ? 1.5 : 1.25);
   const k = 1 - Math.exp(-dt * 14), ky = 1 - Math.exp(-dt * (player.grounded ? 9 : 14));
   if (Math.hypot(player.x - cam.x, player.z - cam.z) > 15) { cam.x = player.x; cam.y = player.y; cam.z = player.z; }
   cam.x += (player.x - cam.x) * k; cam.y += (player.y - cam.y) * ky; cam.z += (player.z - cam.z) * k;
@@ -349,6 +391,7 @@ function draw(dt) {
   puffs.bits = b.filter((p) => p.t > 0); puffs.bits.forEach((p, i) => { puffs.setMatrixAt(i, m4.compose(v3.set(p.x, p.y, p.z), q4, s3.setScalar(p.t * 1.6))); puffs.setColorAt(i, col.set(p.c)); });
   puffs.count = puffs.bits.length; puffs.instanceMatrix.needsUpdate = true; if (puffs.instanceColor) puffs.instanceColor.needsUpdate = true;
   city.glints.t.value = t; city.glints.px.value = innerHeight * quality * 0.9; city.sky.position.copy(camera.position);
+  $('hitBtn').hidden = save.scheme !== 'buttons' && !!save.scheme && !target(3.2);
   $('sneakBtn').classList.toggle('lit', input.sneak);
   const c = $('clock'); c.hidden = stage !== 6 || mode === 'title'; if (!c.hidden) { c.textContent = Math.max(0, Math.ceil(escapeT)); c.className = escapeT < 15 ? 'low' : ''; }
 }
@@ -361,9 +404,12 @@ function frame(now) {
   if (input.take('pause')) { if (mode === 'panel' && back !== 'title' && !$('panel').hidden) resume(); else pause(); }
   if (input.take('next') && mode === 'talk') nextLine();
   if (mode === 'talk' && input.take('jump')) { input.jump = false; nextLine(); }
+  input.lookOnly = mode === 'scope';
   if (mode === 'play') {
+    if (input.take('smart')) input.pressed.add(guards.some((g) => g.liftable(player)) ? 'action' : player.grounded && target(2.9) ? 'attack' : 'jump');
     const first = { jump: input.take('jump'), attack: input.take('attack') }, n = Math.max(1, Math.ceil(dt / (1 / 60)));
     for (let i = 0; i < n && mode === 'play'; i++) { step(dt / n, first); first.jump = first.attack = false; }
+    input.airborne = player.state === 'move' && !player.grounded;
     if (mode === 'play') world2(dt);
   } else if (mode === 'dead') player.update(dt, { mx: 0, mz: 0, jump: false, jumpP: false, attackP: false, sneak: false });
   if (mode === 'scope') updateScope(dt); else if (mode !== 'panel' || back !== 'scope') { updateCamera(dt); drawMarks(); }
@@ -374,11 +420,12 @@ function frame(now) {
 document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); pauseAudio(true); } else if (mode !== 'panel') pauseAudio(false); });
 
 function start() {
-  startAudio(); setSound(save.sound); $('title').hidden = true; $('hud').hidden = false; back = 'play'; mode = 'play'; begin();
+  startAudio(); setSound(save.sound); $('title').hidden = true; $('hud').hidden = false; back = 'play'; mode = 'play';
+  if (save.scheme) begin(); else chooseScheme(closePanel, () => { save.scheme ||= 'buttons'; store(); begin(); });
 }
 $('play').onclick = start;
-$('again').onclick = () => { save = { ...FRESH, sens: save.sens, sound: save.sound, up: {}, feathers: [] }; store(); load(); start(); };
-$('how').onclick = () => { back = 'title'; panel('How to play', HOW, [['Got it', closePanel, 'go']]); };
+$('again').onclick = () => { save = { ...FRESH, sens: save.sens, sound: save.sound, scheme: save.scheme, free: save.free, up: {}, feathers: [] }; store(); load(); start(); };
+$('how').onclick = () => { back = 'title'; panel('How to play', howTo(), [['Got it', closePanel, 'go']]); };
 
 load();
 player.place(level.spires[4]); player.state = 'spire'; player.on = level.spires[4]; player.yaw = Math.atan2(-MOON.x, -MOON.z) + 0.75;

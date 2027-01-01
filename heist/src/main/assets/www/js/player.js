@@ -1,5 +1,5 @@
 // The thief's movement: run, sneak, double jump, glide, wires, spires, hooks and pipes.
-import { GRAVITY, moveBody, raycast } from './physics.js';
+import { GRAVITY, moveBody, raycast, floorAt } from './physics.js';
 
 const RUN = 7.5, SNEAK = 2.8, JUMP = 9.6, JUMP2 = 8.8, HANG = 2.5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -17,7 +17,9 @@ export class Player {
     });
   }
 
-  // in: {mx, mz} world-space stick (length 0..1), jump held, jumpP / attackP pressed this step, sneak
+  // in: {mx, mz} world-space stick (length 0..1), jump held, jumpP / attackP pressed this step, sneak.
+  // free: jump gaps, vault obstacles and step onto wires without a button.
+  // auto: also glide and leap off spires and hooks, so steering alone is enough.
   update(dt, i) {
     this.cool = Math.max(0, this.cool - dt);
     this.attackT = Math.max(0, this.attackT - dt);
@@ -50,6 +52,11 @@ export class Player {
     this.face(i.mx, i.mz, dt);
 
     if (this.grounded) { this.coyote = 0.12; this.jumps = 0; } else this.coyote = Math.max(0, this.coyote - dt);
+    if (this.grounded && (i.free || i.auto) && !i.sneak && mag > 0.7 && this.freerun(i, mag)) return;
+    const gap = i.auto && !this.grounded ? this.y - floorAt(this.x, this.y, this.z, this.level.boxes) : 0;
+    // One-thumb play spends the double jump when a wall is coming up that the first jump won't clear.
+    if (i.auto && !this.grounded && this.jumps === 1 && this.vy < 0 && gap > 2.5 && mag > 0.7 &&
+      raycast(this.x, this.y + 0.1, this.z, i.mx / mag, 0, i.mz / mag, 6, this.level.boxes) < 6) this.buffer = 0.1;
     if (this.buffer > 0 && (this.coyote > 0 || this.jumps < 2)) {
       const first = this.coyote > 0;
       this.buffer = this.coyote = 0;
@@ -60,7 +67,8 @@ export class Player {
       this.emit(first ? 'jump' : 'jump2');
     }
 
-    const glide = !this.grounded && i.jump && this.vy < -0.5 && this.held > 0.12;
+    const drop = i.auto && !i.sneak && mag > 0.3 && (this.glide ? gap > 1 : this.vy < -3 && gap > 2.5);
+    const glide = !this.grounded && this.vy < -0.5 && ((i.jump && this.held > 0.12) || drop);
     if (glide && !this.glide) this.emit('glide');
     this.glide = glide;
     this.vy = Math.max(this.vy - GRAVITY * dt, -24);
@@ -81,6 +89,21 @@ export class Player {
       if (up > 0 && up < 1.25 && -(i.mx * this.wall.nx + i.mz * this.wall.nz) > 0.3) this.vy = Math.sqrt(2 * GRAVITY * (up + 0.25));
     }
     this.grab(i, mag);
+  }
+
+  freerun(i, mag) {
+    const ux = i.mx / mag, uz = i.mz / mag;
+    for (const w of this.level.wires) for (const s of [1, -1]) {
+      const ex = s > 0 ? w.ax : w.bx, ez = s > 0 ? w.az : w.bz, ey = s > 0 ? w.ay : w.by;
+      const wx = ((w.bx - w.ax) / w.len) * s, wz = ((w.bz - w.az) / w.len) * s;
+      if (this.cool <= 0 && Math.hypot(ex - this.x, ez - this.z) < 1.1 && Math.abs(ey - this.y) < 0.8 && ux * wx + uz * wz > 0.75) { this.attach('wire', w); return true; }
+    }
+    if (Math.hypot(this.vx, this.vz) < 4 && !this.wall) return false;
+    const edge = floorAt(this.x + ux * 0.55, this.y + 0.1, this.z + uz * 0.55, this.level.boxes) < this.y - 1.2;
+    const up = this.wall && -(ux * this.wall.nx + uz * this.wall.nz) > 0.6 ? this.wall.top - this.y : 0;
+    if (edge) this.buffer = 0.13;
+    else if (up > 0.35 && up < 2.3) { this.vy = Math.sqrt(2 * GRAVITY * (up + 0.3)); this.jumps = 1; this.coyote = 0; this.grounded = false; this.emit('jump'); }
+    return false;
   }
 
   // Look for a spire or hook in the stick's direction and jump exactly onto it.
@@ -150,7 +173,7 @@ export class Player {
       this.hx = ax ? s : 0; this.hz = ax ? 0 : s; this.ang = -0.5; this.spin = Math.max(3.4, speed / HANG);
       this.yaw = Math.atan2(this.hx, this.hz);
     }
-    this.vx = this.vy = this.vz = 0; this.grounded = false;
+    this.vx = this.vy = this.vz = 0; this.grounded = false; this.push = 0;
     this.emit('grab', state);
   }
   // Jump away from whatever we're holding.
@@ -165,6 +188,8 @@ export class Player {
 
   spire(dt, i) {
     this.face(i.mx, i.mz, dt, 8);
+    this.push = Math.hypot(i.mx, i.mz) > 0.7 && !i.sneak ? this.push + dt : 0;
+    if (i.auto && this.push > 0.28) this.buffer = 0.1;
     if (this.buffer > 0) this.leave(i, i.mx * RUN, JUMP, i.mz * RUN);
   }
   wire(dt, i) {
@@ -203,6 +228,7 @@ export class Player {
     this.ang = clamp(this.ang + this.spin * dt, -1.35, 1.35);
     this.x = h.x + this.hx * Math.sin(this.ang) * HANG; this.z = h.z + this.hz * Math.sin(this.ang) * HANG;
     this.y = h.y - Math.cos(this.ang) * HANG;
+    if (i.auto && this.ang > 0.55 && this.spin > 0 && Math.hypot(i.mx, i.mz) > 0.5) this.buffer = 0.1;
     if (this.buffer > 0) {
       const mag = Math.hypot(i.mx, i.mz), ux = mag > 0.3 ? i.mx / mag : this.hx, uz = mag > 0.3 ? i.mz / mag : this.hz;
       this.leave(i, ux * 9, 10.5, uz * 9);

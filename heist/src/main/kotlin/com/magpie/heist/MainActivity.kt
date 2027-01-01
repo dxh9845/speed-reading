@@ -2,6 +2,7 @@ package com.magpie.heist
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -9,6 +10,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,6 +40,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             webViewClient = AssetClient()
+            addJavascriptInterface(Shell(), "Shell")
         }
         setContentView(web)
         web.loadUrl("$ORIGIN/index.html")
@@ -84,6 +87,15 @@ class MainActivity : Activity() {
                 View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
+    /** Called by the game. Only its own bundled pages can load here, so nothing else can reach this. */
+    private inner class Shell {
+        /** One-thumb play suits an upright phone. The other control schemes need both hands on a wide one. */
+        @JavascriptInterface
+        fun allowPortrait(allow: Boolean) = runOnUiThread {
+            requestedOrientation = if (allow) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
 

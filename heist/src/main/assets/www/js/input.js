@@ -2,36 +2,55 @@
 export class Input {
   constructor(zone, stick, knob) {
     Object.assign(this, { x: 0, y: 0, lookX: 0, lookY: 0, jump: false, sneak: false, pressed: new Set(), keys: new Set(), sens: 1, touch: false, lastLook: 0, pad: [] });
-    let move = null, look = null;
-    const R = 56;
+    Object.assign(this, { scheme: 'buttons', lookOnly: false, airborne: false, soft: false, tilt: 0 });
+    const R = 48, SLOP = 12, TAP = 260;
+    const live = new Map(); // pointer id -> what that finger is doing
+    const has = (role) => [...live.values()].some((f) => f.role === role);
+    const look = (f, e) => {
+      this.lookX += (e.clientX - f.x) * 0.0062 * this.sens; this.lookY += (e.clientY - f.y) * 0.0045 * this.sens;
+      f.x = e.clientX; f.y = e.clientY; this.lastLook = performance.now();
+    };
     zone.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') this.touch = true;
-      if (e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.45 && !move) {
-        move = { id: e.pointerId, x: e.clientX, y: e.clientY };
-        stick.style.cssText = `left:${e.clientX}px;top:${e.clientY}px`; stick.classList.add('on');
-      } else if (!look) look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      const thumb = this.scheme === 'thumb', left = e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.45;
+      const role = !this.lookOnly && !has('move') && (thumb || left) ? 'move' : 'look';
+      if (role === 'look' && !thumb && has('look')) return;
+      const f = { role, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), far: false };
+      live.set(e.pointerId, f);
+      // In mid-air there's no time to tell a tap from a hold, so act on contact: double jump, then glide.
+      if (role === 'look' && this.scheme !== 'buttons' && !this.lookOnly && this.airborne) { this.press('jump'); f.jumping = true; }
+      if (role === 'move' && !thumb) showStick(f);
       try { zone.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capture */ }
     });
+    const showStick = (f) => { stick.style.cssText = `left:${f.x}px;top:${f.y}px`; stick.classList.add('on'); };
     zone.addEventListener('pointermove', (e) => {
-      if (move?.id === e.pointerId) {
-        let dx = e.clientX - move.x, dy = e.clientY - move.y; const d = Math.hypot(dx, dy);
-        // The base trails the thumb, so reversing direction is always quick.
-        if (d > R) { move.x += dx * (1 - R / d); move.y += dy * (1 - R / d); dx *= R / d; dy *= R / d; stick.style.left = move.x + 'px'; stick.style.top = move.y + 'px'; }
-        knob.style.transform = `translate(${dx}px,${dy}px)`;
-        const m = Math.min(1, d / R), q = m < 0.18 ? 0 : 1 / Math.max(d, 1);
-        const g = Math.min(1, m * 1.25);
-        this.tx = (e.clientX - move.x) * q * g; this.ty = -(e.clientY - move.y) * q * g;
-      } else if (look?.id === e.pointerId) {
-        this.lookX += (e.clientX - look.x) * 0.0062 * this.sens; this.lookY += (e.clientY - look.y) * 0.0045 * this.sens;
-        look.x = e.clientX; look.y = e.clientY; this.lastLook = performance.now();
-      }
+      const f = live.get(e.pointerId); if (!f) return;
+      if (!f.far && Math.hypot(e.clientX - f.sx, e.clientY - f.sy) > SLOP) { f.far = true; if (f.role === 'move' && this.scheme === 'thumb') showStick(f); }
+      if (f.role === 'look') { if (f.far || this.scheme === 'buttons') look(f, e); return; }
+      if (!f.far && this.scheme === 'thumb') return;
+      let dx = e.clientX - f.x, dy = e.clientY - f.y; const d = Math.hypot(dx, dy);
+      // The base trails the thumb, so reversing direction is always quick.
+      if (d > R) { f.x += dx * (1 - R / d); f.y += dy * (1 - R / d); dx *= R / d; dy *= R / d; stick.style.left = f.x + 'px'; stick.style.top = f.y + 'px'; }
+      knob.style.transform = `translate(${dx}px,${dy}px)`;
+      const m = Math.min(1, d / R); this.tilt = m;
+      let g = m < 0.18 ? 0 : Math.min(1, m * 1.3);
+      // Without a Sneak button, a gentle push sneaks and a firm one runs.
+      if (this.scheme !== 'buttons') { this.soft = m >= 0.18 && m < (this.soft ? 0.72 : 0.6); if (g) g = 1; }
+      const l = Math.hypot(dx, dy) || 1; this.tx = (dx / l) * g; this.ty = (-dy / l) * g;
+      stick.classList.toggle('soft', this.soft);
     });
     const up = (e) => {
-      if (move?.id === e.pointerId) { move = null; this.tx = this.ty = 0; stick.classList.remove('on'); knob.style.transform = ''; }
-      if (look?.id === e.pointerId) look = null;
+      const f = live.get(e.pointerId); if (!f) return;
+      live.delete(e.pointerId);
+      const tap = e.type === 'pointerup' && !f.far && performance.now() - f.t < TAP && !this.lookOnly;
+      if (f.role === 'move') { this.tx = this.ty = 0; this.soft = false; stick.classList.remove('on', 'soft'); knob.style.transform = ''; }
+      if (f.jumping) this.jump = false;
+      else if (tap && this.scheme === 'thumb') this.pressed.add('smart');
+      else if (tap && this.scheme === 'swipe' && f.role === 'look') this.pressed.add('jump');
     };
     zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up);
     zone.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.dropAll = () => { live.clear(); this.tx = this.ty = 0; this.soft = false; stick.classList.remove('on', 'soft'); knob.style.transform = ''; };
 
     const KEYS = { Space: 'jump', KeyF: 'attack', KeyJ: 'attack', KeyE: 'action', KeyQ: 'smoke', ShiftLeft: 'sneak', KeyC: 'sneak', Escape: 'pause', KeyP: 'pause', Enter: 'next' };
     addEventListener('keydown', (e) => {
@@ -42,13 +61,20 @@ export class Input {
     addEventListener('keyup', (e) => { this.keys.delete(e.code); if (e.code === 'Space') this.jump = false; });
     addEventListener('blur', () => this.clear());
     for (const b of document.querySelectorAll('[data-btn]')) {
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); this.press(b.dataset.btn); b.classList.add('down'); });
-      for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, () => { b.classList.remove('down'); if (b.dataset.btn === 'jump') this.jump = false; });
+      let f = null;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); this.press(b.dataset.btn); b.classList.add('down'); f = { id: e.pointerId, x: e.clientX, y: e.clientY, far: false };
+        try { b.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+      });
+      // A thumb resting on a button can still slide to turn the camera, without letting go of a glide.
+      b.addEventListener('pointermove', (e) => { if (f?.id !== e.pointerId) return; if (!f.far && Math.hypot(e.clientX - f.x, e.clientY - f.y) < SLOP) return; if (!f.far) { f.far = true; f.x = e.clientX; f.y = e.clientY; } look(f, e); });
+      for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, () => { f = null; b.classList.remove('down'); if (b.dataset.btn === 'jump') this.jump = false; });
     }
   }
+  setScheme(s) { this.scheme = s; this.sneak = false; this.clear(); }
   press(a) { this.pressed.add(a); if (a === 'jump') this.jump = true; if (a === 'sneak') this.sneak = !this.sneak; }
   take(a) { return this.pressed.delete(a); }
-  clear() { this.keys.clear(); this.pressed.clear(); this.jump = false; }
+  clear() { this.keys.clear(); this.pressed.clear(); this.jump = false; this.dropAll?.(); }
   poll(dt) {
     const k = (...c) => (c.some((q) => this.keys.has(q)) ? 1 : 0);
     let x = (this.tx || 0) + k('KeyD') - k('KeyA'), y = (this.ty || 0) + k('KeyW') - k('KeyS');
